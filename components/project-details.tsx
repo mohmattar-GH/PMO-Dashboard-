@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import ScheduleEditor from "./schedule-editor";
 import WorkflowAction from "./workflow-action";
+import ChangeRequestEditor from "./change-request-editor";
 
 type Column = [field:string,label:string];
 type Source = {title:string;table?:string;columns:Column[];order?:string;rpc?:boolean};
@@ -62,13 +63,15 @@ function Records({projectId,source,onChanged}:{projectId:string;source:Source;on
  const [revision,setRevision]=useState(0);
  const kind=source.table==="project_activities"?"activity":source.table==="project_milestones"?"milestone":null;
  const [canManage,setCanManage]=useState(false);
+ const isCR=source.table==="project_change_requests";
+ const [crEditor,setCREditor]=useState<{record?:Row}|null>(null);
  const workflow=source.table==="project_milestone_rebaseline_requests"?"rebaseline":source.table==="contract_deliverables"?"deliverable":null;
  const [workflowRecord,setWorkflowRecord]=useState<Row|null>(null);
  const [editor,setEditor]=useState<{mode:"create"|"edit"|"rebaseline";record?:Row}|null>(null);
  const [notice,setNotice]=useState("");
  useEffect(()=>{
    let live=true;setCanManage(false);
-   if(!kind)return;
+   if(!kind&&!isCR)return;
    async function check(){try{
      const supabase=createClient();const a=await supabase.auth.getClaims();const uid=a.data?.claims?.sub;if(a.error||!uid)return;
      const now=new Date().toISOString();
@@ -79,7 +82,7 @@ function Records({projectId,source,onChanged}:{projectId:string;source:Source;on
      if(live&&!roles.error&&!members.error)setCanManage([...(roles.data??[]),...(members.data??[])].some(r=>!r.effective_to||Date.parse(r.effective_to)>Date.parse(now)));
    }catch{if(live)setCanManage(false);}}
    void check();return ()=>{live=false;};
- },[projectId,kind]);
+ },[projectId,kind,isCR]);
  useEffect(()=>{
    let live=true;
    setState("loading");setRows([]);setTotal(null);
@@ -93,7 +96,7 @@ function Records({projectId,source,onChanged}:{projectId:string;source:Source;on
          const data=(r.data??[]) as Row[];
          setTotal(data.length);setRows(data.slice(page*PAGE,(page+1)*PAGE));
        }else{
-         const r=await supabase.from(source.table!).select([...new Set([...source.columns.map(c=>c[0]),...(kind?["id","updated_at"]:[]),...(workflow==="rebaseline"?["id","requested_by"]:workflow==="deliverable"?["id","status","owner_user_id","reviewer_user_id"]:[])])].join(","),{count:"exact"}).eq("project_id",projectId).order(source.order??"id",{ascending:true}).order("id",{ascending:true}).range(page*PAGE,(page+1)*PAGE-1);
+         const r=await supabase.from(source.table!).select([...new Set([...source.columns.map(c=>c[0]),...(kind?["id","updated_at"]:[]),...(isCR?["id","description","justification","requested_by","assigned_to","workflow_version_id","implementation_owner_id"]:[]),...(workflow==="rebaseline"?["id","requested_by"]:workflow==="deliverable"?["id","status","owner_user_id","reviewer_user_id"]:[])])].join(","),{count:"exact"}).eq("project_id",projectId).order(source.order??"id",{ascending:true}).order("id",{ascending:true}).range(page*PAGE,(page+1)*PAGE-1);
          if(!live)return;
          if(r.error){setState("error");return;}
          setRows((r.data??[]) as unknown as Row[]);setTotal(r.count);
@@ -102,16 +105,17 @@ function Records({projectId,source,onChanged}:{projectId:string;source:Source;on
      }catch{if(live)setState("error");}
    }
    void load();return ()=>{live=false;};
- },[projectId,source,page,revision,kind,workflow]);
+ },[projectId,source,page,revision,kind,workflow,isCR]);
  return <section style={{margin:"20px 0"}}>
-   <div className="panel-heading"><h3>{source.title}</h3>{kind&&canManage&&!editor&&<button type="button" className="secondary-button" onClick={()=>{setNotice("");setEditor({mode:"create"});}}>Add {kind}</button>}<button type="button" className="secondary-button" onClick={()=>setRevision(r=>r+1)}>Refresh</button></div>
+   <div className="panel-heading"><h3>{source.title}</h3>{isCR&&canManage&&!crEditor&&<button type="button" className="secondary-button" onClick={()=>setCREditor({})}>Add change request</button>}{kind&&canManage&&!editor&&<button type="button" className="secondary-button" onClick={()=>{setNotice("");setEditor({mode:"create"});}}>Add {kind}</button>}<button type="button" className="secondary-button" onClick={()=>setRevision(r=>r+1)}>Refresh</button></div>
    {notice&&<p role="status">{notice}</p>}
    {kind&&canManage&&editor&&<ScheduleEditor key={editor.mode+String(editor.record?.id??"new")} projectId={projectId} kind={kind} mode={editor.mode} record={editor.record} onCancel={()=>setEditor(null)} onSaved={()=>{setNotice(editor.mode==="rebaseline"?"Rebaseline request submitted.":"Record saved.");setEditor(null);onChanged();}}/>}
    {workflow&&workflowRecord&&<WorkflowAction key={String(workflowRecord.id)} mode={workflow} projectId={projectId} record={workflowRecord} onClose={()=>setWorkflowRecord(null)} onSaved={()=>{setWorkflowRecord(null);onChanged();}}/>}
+   {isCR&&crEditor&&<ChangeRequestEditor projectId={projectId} record={crEditor.record} onClose={()=>setCREditor(null)} onSaved={()=>{setCREditor(null);onChanged();}}/>}
    {state==="loading"&&<p role="status">Loading authorized records…</p>}
    {state==="error"&&<p role="alert">Records could not be loaded. Access may be restricted or the service unavailable.</p>}
    {state==="ready"&&rows.length===0&&<p>No records visible to your account. This does not indicate that no records exist.</p>}
-   {state==="ready"&&rows.length>0&&<div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",textAlign:"left"}}><thead><tr>{source.columns.map(([field,label])=><th key={field} scope="col" style={{padding:10,verticalAlign:"top"}}>{label}</th>)}{((kind&&canManage)||workflow)&&<th scope="col">Actions</th>}</tr></thead><tbody>{rows.map((record,i)=><tr key={i} style={{borderTop:"1px solid #e7ebf1"}}>{source.columns.map(([field])=><td key={field} style={{padding:10,verticalAlign:"top",minWidth:90,whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{record[field]===null||record[field]===undefined||record[field]===""?"Not reported":String(record[field])}</td>)}{kind&&canManage&&<td style={{padding:10}}><button type="button" className="secondary-button" disabled={!!editor} onClick={()=>{setNotice("");setEditor({mode:"edit",record});}}>Edit</button>{kind==="milestone"&&<button type="button" className="secondary-button" disabled={!!editor} onClick={()=>{setNotice("");setEditor({mode:"rebaseline",record});}}>Request rebaseline</button>}</td>}{workflow&&<td style={{padding:10}}><button type="button" className="secondary-button" disabled={!!workflowRecord} onClick={()=>setWorkflowRecord(record)}>{workflow==="rebaseline"?"Review request":"Submission & acceptance"}</button></td>}</tr>)}</tbody></table></div>}
+   {state==="ready"&&rows.length>0&&<div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",textAlign:"left"}}><thead><tr>{source.columns.map(([field,label])=><th key={field} scope="col" style={{padding:10,verticalAlign:"top"}}>{label}</th>)}{((kind&&canManage)||workflow||isCR)&&<th scope="col">Actions</th>}</tr></thead><tbody>{rows.map((record,i)=><tr key={i} style={{borderTop:"1px solid #e7ebf1"}}>{source.columns.map(([field])=><td key={field} style={{padding:10,verticalAlign:"top",minWidth:90,whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{record[field]===null||record[field]===undefined||record[field]===""?"Not reported":String(record[field])}</td>)}{kind&&canManage&&<td style={{padding:10}}><button type="button" className="secondary-button" disabled={!!editor} onClick={()=>{setNotice("");setEditor({mode:"edit",record});}}>Edit</button>{kind==="milestone"&&<button type="button" className="secondary-button" disabled={!!editor} onClick={()=>{setNotice("");setEditor({mode:"rebaseline",record});}}>Request rebaseline</button>}</td>}{workflow&&<td style={{padding:10}}><button type="button" className="secondary-button" disabled={!!workflowRecord} onClick={()=>setWorkflowRecord(record)}>{workflow==="rebaseline"?"Review request":"Submission & acceptance"}</button></td>}{isCR&&<td style={{padding:10}}><button type="button" className="secondary-button" disabled={!!crEditor} onClick={()=>setCREditor({record})}>Open change request</button></td>}</tr>)}</tbody></table></div>}
    {state==="ready"&&(page>0||(total??0)>PAGE)&&<div style={{display:"flex",gap:12,alignItems:"center",marginTop:12}}><button type="button" className="secondary-button" disabled={page===0} onClick={()=>setPage(p=>p-1)}>Previous</button><span>Page {page+1} · {total??"Unknown"} visible records</span><button type="button" className="secondary-button" disabled={total!==null?(page+1)*PAGE>=total:rows.length<PAGE} onClick={()=>setPage(p=>p+1)}>Next</button></div>}
  </section>;
 }
