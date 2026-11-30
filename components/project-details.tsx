@@ -1,0 +1,91 @@
+"use client";
+import { useEffect, useState } from "react";
+import { createClient } from "@/lib/supabase/client";
+
+type Column = [field:string,label:string];
+type Source = {title:string;table?:string;columns:Column[];order?:string;rpc?:boolean};
+const scheduleColumns:Column[]=[["baseline_due_date","Original baseline due"],["approved_revised_due_date","Approved revised due"],["forecast_due_date","Forecast due"],["actual_due_date","Actual due"],["progress_percent","Progress (%)"],["status","Status"]];
+const modules:Record<string,Source[]>={
+ "Schedule & Activities":[{title:"Schedule activities",table:"project_activities",order:"activity_code",columns:[["activity_code","Code"],["name","Activity"],...scheduleColumns]}],
+ "Milestones":[{title:"Milestone tracker",table:"project_milestones",order:"milestone_code",columns:[["milestone_code","Code"],["name","Milestone"],...scheduleColumns]}],
+ "Deliverables":[{title:"Deliverable tracker",table:"contract_deliverables",order:"deliverable_code",columns:[["deliverable_code","Code"],["name","Deliverable"],["baseline_submission_date","Baseline submission"],["approved_revised_submission_date","Revised submission"],["forecast_submission_date","Forecast submission"],["actual_submission_date","Actual submission"],["forecast_acceptance_date","Forecast acceptance"],["acceptance_status","PM acceptance"],["accepted_at","Accepted at"]]}],
+ "Change Requests":[{title:"Change request register",table:"project_change_requests",order:"cr_reference",columns:[["cr_reference","Reference"],["title","Change request"],["priority","Priority"],["status","Decision status"],["target_decision_at","Decision due"],["implementation_status","Implementation"],["implementation_due_date","Implementation due"]]}],
+ "Contract":[{title:"Contract register",table:"project_contracts",order:"contract_reference",columns:[["contract_reference","Reference"],["contract_title","Contract"],["status","Status"],["signed_date","Signed"],["contractual_end_date","Contractual end"],["scope_summary","Scope"],["payment_terms","Payment terms"],["currency_code","Currency"],["original_contract_value","Original value"]]}],
+ "Finance":[{title:"Financial terms",table:"project_financial_terms",columns:[["currency_code","Currency"],["original_contract_value","Original value"],["approved_variations","Approved variations"],["revised_contract_value","Revised value"],["tax_rate","Tax rate"],["retention_rate","Retention rate"],["payment_terms","Payment terms"]]}],
+ "Payments":[{title:"Invoices",table:"project_invoices",order:"invoice_reference",columns:[["invoice_reference","Reference"],["status","Status"],["issue_date","Issued"],["due_date","Due"],["currency_code","Currency"],["total_amount","Total"]]},{title:"Cash transactions",table:"project_cash_transactions",order:"transaction_reference",columns:[["transaction_reference","Reference"],["transaction_type","Type"],["status","Status"],["transaction_date","Date"],["currency_code","Currency"],["amount","Amount"]]}],
+ "Risks":[{title:"Risk register",table:"project_risks",order:"risk_reference",columns:[["risk_reference","Reference"],["title","Risk"],["probability_level","Probability"],["impact_level","Impact"],["risk_score","Configured score"],["status","Status"],["mitigation_plan","Mitigation"],["review_date","Review date"]]}],
+ "Licenses":[{title:"License register",table:"project_licenses",order:"license_reference",columns:[["license_reference","Reference"],["license_name","License"],["provider","Provider"],["quantity","Quantity"],["expiry_date","Expiry"],["renewal_notice_date","Renewal notice"],["status","Status"]]}],
+ "Team":[{title:"Project team directory",rpc:true,columns:[["display_name","Team member"],["project_role","Role"],["job_title","Job title"]]}],
+ "Weekly Updates":[{title:"Weekly updates",table:"project_weekly_updates",order:"week_start",columns:[["week_start","Week start"],["week_end","Week end"],["status","Status"],["overall_progress_percent","Progress (%)"],["reported_health_status","PM-reported health"],["reported_health_reason","Health reason"],["achievements","Achievements"],["issues_and_blockers","Issues / blockers"],["decisions_required","Decisions required"]]}],
+ "Documents":[{title:"Document register",table:"project_documents",order:"document_date",columns:[["title","Document"],["category","Category"],["classification","Classification"],["document_date","Date"],["status","Status"]]}],
+ "Decisions":[{title:"Management decisions",table:"project_management_decisions",order:"decision_reference",columns:[["decision_reference","Reference"],["title","Decision"],["priority","Priority"],["status","Status"],["required_by_date","Required by"],["decision_text","Decision outcome"]]}]
+};
+const groups=[["Delivery",["Schedule & Activities","Milestones","Deliverables","Change Requests"]],["Commercial",["Contract","Finance","Payments"]],["Governance & Resources",["Risks","Licenses","Team","Weekly Updates","Documents","Decisions"]]] as const;
+type Row=Record<string,unknown>;
+const PAGE=25;
+
+export default function ProjectDetails({projectId}:{projectId:string}){
+ const [tab,setTab]=useState("Schedule & Activities");
+ const [phase,setPhase]=useState("Loading…");
+ useEffect(()=>{
+   let live=true;
+   async function load(){
+     try{
+       const supabase=createClient();
+       const a=await supabase.from("project_lifecycle_assignments").select("current_phase_id,status").eq("project_id",projectId).eq("status","active").maybeSingle();
+       if(!live)return;
+       if(a.error){setPhase("Unavailable");return;}
+       if(!a.data?.current_phase_id){setPhase("Not assigned or not visible");return;}
+       const p=await supabase.from("project_lifecycle_phases").select("phase_name").eq("id",a.data.current_phase_id).maybeSingle();
+       if(live)setPhase(p.error?"Unavailable":p.data?.phase_name??"Not visible");
+     }catch{if(live)setPhase("Unavailable");}
+   }
+   void load();return ()=>{live=false;};
+ },[projectId]);
+ return <div style={{marginTop:24}}>
+   <p><strong>Current project phase:</strong> {phase}</p>
+   <div style={{display:"grid",gap:12,margin:"16px 0"}}>
+    {groups.map(([group,items])=><div key={group}><strong>{group}</strong><div role="group" aria-label={group} style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:6}}>{items.map(item=><button type="button" key={item} className="secondary-button" aria-pressed={tab===item} style={{fontWeight:tab===item?700:400,borderColor:tab===item?"#0d9488":undefined}} onClick={()=>setTab(item)}>{item}</button>)}</div></div>)}
+   </div>
+   <h2>{tab}</h2><p>Read-only operational records · visibility controlled by your assigned permissions.</p>
+   {modules[tab].map(source=><Records key={projectId+":"+source.title} projectId={projectId} source={source}/>)}
+ </div>;
+}
+function Records({projectId,source}:{projectId:string;source:Source}){
+ const [page,setPage]=useState(0);
+ const [rows,setRows]=useState<Row[]>([]);
+ const [total,setTotal]=useState<number|null>(null);
+ const [state,setState]=useState<"loading"|"ready"|"error">("loading");
+ const [revision,setRevision]=useState(0);
+ useEffect(()=>{
+   let live=true;
+   setState("loading");setRows([]);setTotal(null);
+   async function load(){
+     try{
+       const supabase=createClient();
+       if(source.rpc){
+         const r=await supabase.rpc("get_project_team_directory",{p_project_id:projectId});
+         if(!live)return;
+         if(r.error){setState("error");return;}
+         const data=(r.data??[]) as Row[];
+         setTotal(data.length);setRows(data.slice(page*PAGE,(page+1)*PAGE));
+       }else{
+         const r=await supabase.from(source.table!).select(source.columns.map(c=>c[0]).join(","),{count:"exact"}).eq("project_id",projectId).order(source.order??"id",{ascending:true}).order("id",{ascending:true}).range(page*PAGE,(page+1)*PAGE-1);
+         if(!live)return;
+         if(r.error){setState("error");return;}
+         setRows((r.data??[]) as unknown as Row[]);setTotal(r.count);
+       }
+       setState("ready");
+     }catch{if(live)setState("error");}
+   }
+   void load();return ()=>{live=false;};
+ },[projectId,source,page,revision]);
+ return <section style={{margin:"20px 0"}}>
+   <div className="panel-heading"><h3>{source.title}</h3><button type="button" className="secondary-button" onClick={()=>setRevision(r=>r+1)}>Refresh</button></div>
+   {state==="loading"&&<p role="status">Loading authorized records…</p>}
+   {state==="error"&&<p role="alert">Records could not be loaded. Access may be restricted or the service unavailable.</p>}
+   {state==="ready"&&rows.length===0&&<p>No records visible to your account. This does not indicate that no records exist.</p>}
+   {state==="ready"&&rows.length>0&&<div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",textAlign:"left"}}><thead><tr>{source.columns.map(([field,label])=><th key={field} scope="col" style={{padding:10,verticalAlign:"top"}}>{label}</th>)}</tr></thead><tbody>{rows.map((record,i)=><tr key={i} style={{borderTop:"1px solid #e7ebf1"}}>{source.columns.map(([field])=><td key={field} style={{padding:10,verticalAlign:"top",minWidth:90,whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{record[field]===null||record[field]===undefined||record[field]===""?"Not reported":String(record[field])}</td>)}</tr>)}</tbody></table></div>}
+   {state==="ready"&&(page>0||(total??0)>PAGE)&&<div style={{display:"flex",gap:12,alignItems:"center",marginTop:12}}><button type="button" className="secondary-button" disabled={page===0} onClick={()=>setPage(p=>p-1)}>Previous</button><span>Page {page+1} · {total??"Unknown"} visible records</span><button type="button" className="secondary-button" disabled={total!==null?(page+1)*PAGE>=total:rows.length<PAGE} onClick={()=>setPage(p=>p+1)}>Next</button></div>}
+ </section>;
+}
