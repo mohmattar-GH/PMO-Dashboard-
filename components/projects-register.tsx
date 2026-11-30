@@ -2,6 +2,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import ProjectDetails from "./project-details";
 import type { DashboardData } from "./dashboard-shell";
 
 export default function ProjectsRegister({data}: {data: DashboardData}) {
@@ -90,7 +91,8 @@ function ProjectWorkspace({project,onBack}: {project: Project; onBack:()=>void})
      {error&&<p role="alert">{error}</p>}
      <div style={{display:"flex",gap:12}}><button className="secondary-button" type="submit" disabled={saving}>{saving?"Saving…":"Save changes"}</button><button className="secondary-button" type="button" disabled={saving} onClick={()=>{setEditing(false);setError("");}}>Cancel</button></div>
    </form>:<dl><dt>Start date</dt><dd>{record.start_date??"Not reported"}</dd><dt>Target end date</dt><dd>{record.target_end_date??"Not reported"}</dd><dt>Calculated health</dt><dd>Not available</dd><dt>PM-reported health</dt><dd>Not available</dd></dl>}
-   <p>Ownership and lifecycle changes require governed workflows. Detailed delivery, commercial and governance workflows are not yet connected.</p>
+   <p>Ownership and lifecycle changes require governed workflows.</p>
+   <ProjectDetails projectId={record.id}/>
  </section>;
 }
 
