@@ -1,13 +1,14 @@
 "use client";
 import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import ScheduleEditor from "./schedule-editor";
 
 type Column = [field:string,label:string];
 type Source = {title:string;table?:string;columns:Column[];order?:string;rpc?:boolean};
-const scheduleColumns:Column[]=[["baseline_due_date","Original baseline due"],["approved_revised_due_date","Approved revised due"],["forecast_due_date","Forecast due"],["actual_due_date","Actual due"],["progress_percent","Progress (%)"],["status","Status"]];
+const scheduleColumns:Column[]=[["baseline_start_date","Original baseline start"],["approved_revised_start_date","Approved revised start"],["forecast_start_date","Forecast start"],["actual_start_date","Actual start"],["baseline_due_date","Original baseline due"],["approved_revised_due_date","Approved revised due"],["forecast_due_date","Forecast due"],["actual_due_date","Actual due"],["progress_percent","Progress (%)"],["status","Status"]];
 const modules:Record<string,Source[]>={
  "Schedule & Activities":[{title:"Schedule activities",table:"project_activities",order:"activity_code",columns:[["activity_code","Code"],["name","Activity"],...scheduleColumns]}],
- "Milestones":[{title:"Milestone tracker",table:"project_milestones",order:"milestone_code",columns:[["milestone_code","Code"],["name","Milestone"],...scheduleColumns]}],
+ "Milestones":[{title:"Milestone tracker",table:"project_milestones",order:"milestone_code",columns:[["milestone_code","Code"],["name","Milestone"],...scheduleColumns]},{title:"Rebaseline requests",table:"project_milestone_rebaseline_requests",order:"requested_at",columns:[["request_reference","Reference"],["proposed_start_date","Proposed start"],["proposed_due_date","Proposed due"],["reason","Reason"],["status","Status"],["decision_reason","Decision reason"]]}],
  "Deliverables":[{title:"Deliverable tracker",table:"contract_deliverables",order:"deliverable_code",columns:[["deliverable_code","Code"],["name","Deliverable"],["baseline_submission_date","Baseline submission"],["approved_revised_submission_date","Revised submission"],["forecast_submission_date","Forecast submission"],["actual_submission_date","Actual submission"],["forecast_acceptance_date","Forecast acceptance"],["acceptance_status","PM acceptance"],["accepted_at","Accepted at"]]}],
  "Change Requests":[{title:"Change request register",table:"project_change_requests",order:"cr_reference",columns:[["cr_reference","Reference"],["title","Change request"],["priority","Priority"],["status","Decision status"],["target_decision_at","Decision due"],["implementation_status","Implementation"],["implementation_due_date","Implementation due"]]}],
  "Contract":[{title:"Contract register",table:"project_contracts",order:"contract_reference",columns:[["contract_reference","Reference"],["contract_title","Contract"],["status","Status"],["signed_date","Signed"],["contractual_end_date","Contractual end"],["scope_summary","Scope"],["payment_terms","Payment terms"],["currency_code","Currency"],["original_contract_value","Original value"]]}],
@@ -47,7 +48,7 @@ export default function ProjectDetails({projectId}:{projectId:string}){
    <div style={{display:"grid",gap:12,margin:"16px 0"}}>
     {groups.map(([group,items])=><div key={group}><strong>{group}</strong><div role="group" aria-label={group} style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:6}}>{items.map(item=><button type="button" key={item} className="secondary-button" aria-pressed={tab===item} style={{fontWeight:tab===item?700:400,borderColor:tab===item?"#0d9488":undefined}} onClick={()=>setTab(item)}>{item}</button>)}</div></div>)}
    </div>
-   <h2>{tab}</h2><p>Read-only operational records · visibility controlled by your assigned permissions.</p>
+   <h2>{tab}</h2><p>Operational records · actions and visibility controlled by your assigned permissions.</p>
    {modules[tab].map(source=><Records key={projectId+":"+source.title} projectId={projectId} source={source}/>)}
  </div>;
 }
@@ -57,6 +58,24 @@ function Records({projectId,source}:{projectId:string;source:Source}){
  const [total,setTotal]=useState<number|null>(null);
  const [state,setState]=useState<"loading"|"ready"|"error">("loading");
  const [revision,setRevision]=useState(0);
+ const kind=source.table==="project_activities"?"activity":source.table==="project_milestones"?"milestone":null;
+ const [canManage,setCanManage]=useState(false);
+ const [editor,setEditor]=useState<{mode:"create"|"edit"|"rebaseline";record?:Row}|null>(null);
+ const [notice,setNotice]=useState("");
+ useEffect(()=>{
+   let live=true;setCanManage(false);
+   if(!kind)return;
+   async function check(){try{
+     const supabase=createClient();const a=await supabase.auth.getClaims();const uid=a.data?.claims?.sub;if(a.error||!uid)return;
+     const now=new Date().toISOString();
+     const [roles,members]=await Promise.all([
+       supabase.from("user_global_role_assignments").select("effective_to").eq("user_id",uid).eq("role_code","platform_admin").eq("status","active").lte("effective_from",now),
+       supabase.from("project_memberships").select("effective_to").eq("user_id",uid).eq("project_id",projectId).eq("project_role","project_manager").eq("status","active").lte("effective_from",now)
+     ]);
+     if(live&&!roles.error&&!members.error)setCanManage([...(roles.data??[]),...(members.data??[])].some(r=>!r.effective_to||Date.parse(r.effective_to)>Date.parse(now)));
+   }catch{if(live)setCanManage(false);}}
+   void check();return ()=>{live=false;};
+ },[projectId,kind]);
  useEffect(()=>{
    let live=true;
    setState("loading");setRows([]);setTotal(null);
@@ -70,7 +89,7 @@ function Records({projectId,source}:{projectId:string;source:Source}){
          const data=(r.data??[]) as Row[];
          setTotal(data.length);setRows(data.slice(page*PAGE,(page+1)*PAGE));
        }else{
-         const r=await supabase.from(source.table!).select(source.columns.map(c=>c[0]).join(","),{count:"exact"}).eq("project_id",projectId).order(source.order??"id",{ascending:true}).order("id",{ascending:true}).range(page*PAGE,(page+1)*PAGE-1);
+         const r=await supabase.from(source.table!).select([...new Set([...source.columns.map(c=>c[0]),...(kind?["id","updated_at"]:[])])].join(","),{count:"exact"}).eq("project_id",projectId).order(source.order??"id",{ascending:true}).order("id",{ascending:true}).range(page*PAGE,(page+1)*PAGE-1);
          if(!live)return;
          if(r.error){setState("error");return;}
          setRows((r.data??[]) as unknown as Row[]);setTotal(r.count);
@@ -79,13 +98,15 @@ function Records({projectId,source}:{projectId:string;source:Source}){
      }catch{if(live)setState("error");}
    }
    void load();return ()=>{live=false;};
- },[projectId,source,page,revision]);
+ },[projectId,source,page,revision,kind]);
  return <section style={{margin:"20px 0"}}>
-   <div className="panel-heading"><h3>{source.title}</h3><button type="button" className="secondary-button" onClick={()=>setRevision(r=>r+1)}>Refresh</button></div>
+   <div className="panel-heading"><h3>{source.title}</h3>{kind&&canManage&&!editor&&<button type="button" className="secondary-button" onClick={()=>{setNotice("");setEditor({mode:"create"});}}>Add {kind}</button>}<button type="button" className="secondary-button" onClick={()=>setRevision(r=>r+1)}>Refresh</button></div>
+   {notice&&<p role="status">{notice}</p>}
+   {kind&&canManage&&editor&&<ScheduleEditor key={editor.mode+String(editor.record?.id??"new")} projectId={projectId} kind={kind} mode={editor.mode} record={editor.record} onCancel={()=>setEditor(null)} onSaved={()=>{setNotice(editor.mode==="rebaseline"?"Rebaseline request submitted.":"Record saved.");setEditor(null);setRevision(r=>r+1);}}/>}
    {state==="loading"&&<p role="status">Loading authorized records…</p>}
    {state==="error"&&<p role="alert">Records could not be loaded. Access may be restricted or the service unavailable.</p>}
    {state==="ready"&&rows.length===0&&<p>No records visible to your account. This does not indicate that no records exist.</p>}
-   {state==="ready"&&rows.length>0&&<div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",textAlign:"left"}}><thead><tr>{source.columns.map(([field,label])=><th key={field} scope="col" style={{padding:10,verticalAlign:"top"}}>{label}</th>)}</tr></thead><tbody>{rows.map((record,i)=><tr key={i} style={{borderTop:"1px solid #e7ebf1"}}>{source.columns.map(([field])=><td key={field} style={{padding:10,verticalAlign:"top",minWidth:90,whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{record[field]===null||record[field]===undefined||record[field]===""?"Not reported":String(record[field])}</td>)}</tr>)}</tbody></table></div>}
+   {state==="ready"&&rows.length>0&&<div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",textAlign:"left"}}><thead><tr>{source.columns.map(([field,label])=><th key={field} scope="col" style={{padding:10,verticalAlign:"top"}}>{label}</th>)}{kind&&canManage&&<th scope="col">Actions</th>}</tr></thead><tbody>{rows.map((record,i)=><tr key={i} style={{borderTop:"1px solid #e7ebf1"}}>{source.columns.map(([field])=><td key={field} style={{padding:10,verticalAlign:"top",minWidth:90,whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{record[field]===null||record[field]===undefined||record[field]===""?"Not reported":String(record[field])}</td>)}{kind&&canManage&&<td style={{padding:10}}><button type="button" className="secondary-button" disabled={!!editor} onClick={()=>{setNotice("");setEditor({mode:"edit",record});}}>Edit</button>{kind==="milestone"&&<button type="button" className="secondary-button" disabled={!!editor} onClick={()=>{setNotice("");setEditor({mode:"rebaseline",record});}}>Request rebaseline</button>}</td>}</tr>)}</tbody></table></div>}
    {state==="ready"&&(page>0||(total??0)>PAGE)&&<div style={{display:"flex",gap:12,alignItems:"center",marginTop:12}}><button type="button" className="secondary-button" disabled={page===0} onClick={()=>setPage(p=>p-1)}>Previous</button><span>Page {page+1} · {total??"Unknown"} visible records</span><button type="button" className="secondary-button" disabled={total!==null?(page+1)*PAGE>=total:rows.length<PAGE} onClick={()=>setPage(p=>p+1)}>Next</button></div>}
  </section>;
 }
