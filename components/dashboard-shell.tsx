@@ -3,6 +3,7 @@
 
 import { useMemo, useState } from "react";
 import ProjectsRegister from "./projects-register";
+import ExecutiveRiskAttention from "./executive-risk-attention";
 
 export type DashboardData = {
   profileName: string | null;
@@ -109,7 +110,7 @@ function Overview({ data }: { data: DashboardData }) {
       </section>
 
       <section className="panel attention-panel"><div className="panel-heading"><div><span className="section-kicker">03 / MANAGEMENT ATTENTION</span><h2>Items requiring attention</h2></div><span className="attention-count">{data.counts.unreadNotifications ?? "—"}</span></div>
-        <div className="attention-empty"><div className="attention-icon">i</div><div><strong>Attention feed is being connected</strong><p>Notifications and escalations will appear here after their event and recipient rules are fully wired.</p></div></div>
+        <ExecutiveRiskAttention projects={data.projects}/><p><small>Unread notifications: {data.counts.unreadNotifications??"Unavailable"}. The notification inbox is not yet connected.</small></p>
         <div className="panel-footnote">No items does not imply that project health is Green.</div>
       </section>
 
