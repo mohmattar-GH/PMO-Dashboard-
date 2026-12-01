@@ -5,6 +5,7 @@ import ScheduleEditor from "./schedule-editor";
 import WorkflowAction from "./workflow-action";
 import ChangeRequestEditor from "./change-request-editor";
 import RiskEditor from "./risk-editor";
+import CommercialEditor,{commercialTables} from "./commercial-editor";
 
 type Column = [field:string,label:string];
 type Source = {title:string;table?:string;columns:Column[];order?:string;rpc?:boolean;topRisks?:boolean};
@@ -14,9 +15,9 @@ const modules:Record<string,Source[]>={
  "Milestones":[{title:"Milestone tracker",table:"project_milestones",order:"milestone_code",columns:[["milestone_code","Code"],["name","Milestone"],...scheduleColumns]},{title:"Rebaseline requests",table:"project_milestone_rebaseline_requests",order:"requested_at",columns:[["request_reference","Reference"],["proposed_start_date","Proposed start"],["proposed_due_date","Proposed due"],["reason","Reason"],["status","Status"],["decision_reason","Decision reason"]]}],
  "Deliverables":[{title:"Deliverable tracker",table:"contract_deliverables",order:"deliverable_code",columns:[["deliverable_code","Code"],["name","Deliverable"],["baseline_submission_date","Baseline submission"],["approved_revised_submission_date","Revised submission"],["forecast_submission_date","Forecast submission"],["actual_submission_date","Actual submission"],["forecast_acceptance_date","Forecast acceptance"],["acceptance_status","PM acceptance"],["accepted_at","Accepted at"]]}],
  "Change Requests":[{title:"Change request register",table:"project_change_requests",order:"cr_reference",columns:[["cr_reference","Reference"],["title","Change request"],["priority","Priority"],["status","Decision status"],["target_decision_at","Decision due"],["implementation_status","Implementation"],["implementation_due_date","Implementation due"]]}],
- "Contract":[{title:"Contract register",table:"project_contracts",order:"contract_reference",columns:[["contract_reference","Reference"],["contract_title","Contract"],["status","Status"],["signed_date","Signed"],["contractual_end_date","Contractual end"],["scope_summary","Scope"],["payment_terms","Payment terms"],["currency_code","Currency"],["original_contract_value","Original value"]]}],
+ "Contract":[{title:"Contract register",table:"project_contracts",order:"contract_reference",columns:[["contract_reference","Reference"],["contract_title","Contract"],["status","Status"],["signed_date","Signed"],["contractual_end_date","Contractual end"],["scope_summary","Scope"],["payment_terms","Payment terms"],["currency_code","Currency"],["original_contract_value","Original value"]]},{title:"Contract variations",table:"project_contract_variations",order:"variation_reference",columns:[["variation_reference","Reference"],["title","Variation"],["status","Status"],["amount_delta","Value change"],["currency_code","Currency"],["effective_date","Effective date"]]}],
  "Finance":[{title:"Financial terms",table:"project_financial_terms",columns:[["currency_code","Currency"],["original_contract_value","Original value"],["approved_variations","Approved variations"],["revised_contract_value","Revised value"],["tax_rate","Tax rate"],["retention_rate","Retention rate"],["payment_terms","Payment terms"]]}],
- "Payments":[{title:"Invoices",table:"project_invoices",order:"invoice_reference",columns:[["invoice_reference","Reference"],["status","Status"],["issue_date","Issued"],["due_date","Due"],["currency_code","Currency"],["total_amount","Total"]]},{title:"Cash transactions",table:"project_cash_transactions",order:"transaction_reference",columns:[["transaction_reference","Reference"],["transaction_type","Type"],["status","Status"],["transaction_date","Date"],["currency_code","Currency"],["amount","Amount"]]}],
+ "Payments":[{title:"Outstanding invoice balances",table:"project_invoice_balances",order:"invoice_reference",columns:[["invoice_reference","Reference"],["currency_code","Currency"],["total_amount","Total"],["applied_amount","Allocated"],["outstanding_amount","Outstanding"],["is_settled","Settled"]]},{title:"Invoices",table:"project_invoices",order:"invoice_reference",columns:[["invoice_reference","Reference"],["status","Status"],["issue_date","Issued"],["due_date","Due"],["currency_code","Currency"],["total_amount","Total"]]},{title:"Cash transactions",table:"project_cash_transactions",order:"transaction_reference",columns:[["transaction_reference","Reference"],["transaction_type","Type"],["status","Status"],["transaction_date","Date"],["currency_code","Currency"],["amount","Amount"]]}],
  "Risks":[{title:"Top 5 scored risks without a resolution date",table:"project_risks",topRisks:true,columns:[["risk_reference","Reference"],["title","Risk"],["risk_score","Configured score"],["status","Status"],["review_date","Review date"],["is_escalated","Escalated"]]},{title:"Risk register",table:"project_risks",order:"risk_reference",columns:[["risk_reference","Reference"],["title","Risk"],["probability_level","Probability"],["impact_level","Impact"],["risk_score","Configured score"],["status","Status"],["mitigation_plan","Mitigation"],["review_date","Review date"],["target_resolution_date","Target resolution"],["resolved_date","Actual resolution"],["trend","Trend"],["is_escalated","Escalated"]]}],
  "Licenses":[{title:"License register",table:"project_licenses",order:"license_reference",columns:[["license_reference","Reference"],["license_name","License"],["provider","Provider"],["quantity","Quantity"],["expiry_date","Expiry"],["renewal_notice_date","Renewal notice"],["status","Status"]]}],
  "Team":[{title:"Project team directory",rpc:true,columns:[["display_name","Team member"],["project_role","Role"],["job_title","Job title"]]}],
@@ -64,6 +65,9 @@ function Records({projectId,source,onChanged}:{projectId:string;source:Source;on
  const [revision,setRevision]=useState(0);
  const kind=source.table==="project_activities"?"activity":source.table==="project_milestones"?"milestone":null;
  const [canManage,setCanManage]=useState(false);
+ const commercial=commercialTables.includes(source.table??"");
+ const finance=commercial&&source.table!=="project_contracts";
+ const [commercialOpen,setCommercialOpen]=useState(false);
  const isCR=source.table==="project_change_requests";
  const isRisk=source.table==="project_risks"&&!source.topRisks;
  const [riskEditor,setRiskEditor]=useState<{record?:Row}|null>(null);
@@ -74,18 +78,18 @@ function Records({projectId,source,onChanged}:{projectId:string;source:Source;on
  const [notice,setNotice]=useState("");
  useEffect(()=>{
    let live=true;setCanManage(false);
-   if(!kind&&!isCR&&!isRisk)return;
+   if(!kind&&!isCR&&!isRisk&&!commercial)return;
    async function check(){try{
      const supabase=createClient();const a=await supabase.auth.getClaims();const uid=a.data?.claims?.sub;if(a.error||!uid)return;
      const now=new Date().toISOString();
      const [roles,members]=await Promise.all([
-       supabase.from("user_global_role_assignments").select("effective_to").eq("user_id",uid).eq("role_code","platform_admin").eq("status","active").lte("effective_from",now),
-       supabase.from("project_memberships").select("effective_to").eq("user_id",uid).eq("project_id",projectId).eq("project_role","project_manager").eq("status","active").lte("effective_from",now)
+       supabase.from("user_global_role_assignments").select("effective_to").eq("user_id",uid).in("role_code",finance?["platform_admin","finance_admin"]:["platform_admin"]).eq("status","active").lte("effective_from",now),
+       supabase.from("project_memberships").select("effective_to").eq("user_id",uid).eq("project_id",projectId).eq("project_role",finance?"finance":"project_manager").eq("status","active").lte("effective_from",now)
      ]);
      if(live&&!roles.error&&!members.error)setCanManage([...(roles.data??[]),...(members.data??[])].some(r=>!r.effective_to||Date.parse(r.effective_to)>Date.parse(now)));
    }catch{if(live)setCanManage(false);}}
    void check();return ()=>{live=false;};
- },[projectId,kind,isCR,isRisk]);
+ },[projectId,kind,isCR,isRisk,commercial,finance]);
  useEffect(()=>{
    let live=true;
    setState("loading");setRows([]);setTotal(null);
@@ -103,7 +107,7 @@ function Records({projectId,source,onChanged}:{projectId:string;source:Source;on
            const r=await supabase.from("project_risks").select(source.columns.map(c=>c[0]).join(",")).eq("project_id",projectId).is("resolved_date",null).not("risk_score","is",null).order("risk_score",{ascending:false,nullsFirst:false}).order("id",{ascending:true}).limit(5);
            if(!live)return;if(r.error){setState("error");return;}setRows((r.data??[]) as unknown as Row[]);setTotal(r.data?.length??0);setState("ready");return;
          }
-         const r=await supabase.from(source.table!).select([...new Set([...source.columns.map(c=>c[0]),...(kind?["id","updated_at"]:[]),...(isRisk?["id","updated_at","description","category","cause","consequence","response_strategy","contingency_plan","owner_user_id","identified_date"]:[]),...(isCR?["id","description","justification","requested_by","assigned_to","workflow_version_id","implementation_owner_id"]:[]),...(workflow==="rebaseline"?["id","requested_by"]:workflow==="deliverable"?["id","status","owner_user_id","reviewer_user_id"]:[])])].join(","),{count:"exact"}).eq("project_id",projectId).order(source.order??"id",{ascending:true}).order("id",{ascending:true}).range(page*PAGE,(page+1)*PAGE-1);
+         const r=await supabase.from(source.table!).select([...new Set([...source.columns.map(c=>c[0]),...(kind?["id","updated_at"]:[]),...(isRisk?["id","updated_at","description","category","cause","consequence","response_strategy","contingency_plan","owner_user_id","identified_date"]:[]),...(isCR?["id","description","justification","requested_by","assigned_to","workflow_version_id","implementation_owner_id"]:[]),...(workflow==="rebaseline"?["id","requested_by"]:workflow==="deliverable"?["id","status","owner_user_id","reviewer_user_id"]:[])])].join(","),{count:"exact"}).eq("project_id",projectId).order(source.order??"id",{ascending:true}).order(source.table==="project_invoice_balances"?"invoice_id":"id",{ascending:true}).range(page*PAGE,(page+1)*PAGE-1);
          if(!live)return;
          if(r.error){setState("error");return;}
          setRows((r.data??[]) as unknown as Row[]);setTotal(r.count);
@@ -114,13 +118,14 @@ function Records({projectId,source,onChanged}:{projectId:string;source:Source;on
    void load();return ()=>{live=false;};
  },[projectId,source,page,revision,kind,workflow,isCR,isRisk]);
  return <section style={{margin:"20px 0"}}>
-   <div className="panel-heading"><h3>{source.title}</h3>{isRisk&&canManage&&!riskEditor&&<button type="button" className="secondary-button" onClick={()=>setRiskEditor({})}>Add risk</button>}{isCR&&canManage&&!crEditor&&<button type="button" className="secondary-button" onClick={()=>setCREditor({})}>Add change request</button>}{kind&&canManage&&!editor&&<button type="button" className="secondary-button" onClick={()=>{setNotice("");setEditor({mode:"create"});}}>Add {kind}</button>}<button type="button" className="secondary-button" onClick={()=>setRevision(r=>r+1)}>Refresh</button></div>
+   <div className="panel-heading"><h3>{source.title}</h3>{commercial&&canManage&&!commercialOpen&&<button type="button" className="secondary-button" onClick={()=>setCommercialOpen(true)}>Register record</button>}{isRisk&&canManage&&!riskEditor&&<button type="button" className="secondary-button" onClick={()=>setRiskEditor({})}>Add risk</button>}{isCR&&canManage&&!crEditor&&<button type="button" className="secondary-button" onClick={()=>setCREditor({})}>Add change request</button>}{kind&&canManage&&!editor&&<button type="button" className="secondary-button" onClick={()=>{setNotice("");setEditor({mode:"create"});}}>Add {kind}</button>}<button type="button" className="secondary-button" onClick={()=>setRevision(r=>r+1)}>Refresh</button></div>
    {notice&&<p role="status">{notice}</p>}
    {kind&&canManage&&editor&&<ScheduleEditor key={editor.mode+String(editor.record?.id??"new")} projectId={projectId} kind={kind} mode={editor.mode} record={editor.record} onCancel={()=>setEditor(null)} onSaved={()=>{setNotice(editor.mode==="rebaseline"?"Rebaseline request submitted.":"Record saved.");setEditor(null);onChanged();}}/>}
    {workflow&&workflowRecord&&<WorkflowAction key={String(workflowRecord.id)} mode={workflow} projectId={projectId} record={workflowRecord} onClose={()=>setWorkflowRecord(null)} onSaved={()=>{setWorkflowRecord(null);onChanged();}}/>}
    {isCR&&crEditor&&<ChangeRequestEditor projectId={projectId} record={crEditor.record} onClose={()=>setCREditor(null)} onSaved={()=>{setCREditor(null);onChanged();}}/>}
    {isRisk&&canManage&&riskEditor&&<RiskEditor key={String(riskEditor.record?.id??"new")} projectId={projectId} record={riskEditor.record} onClose={()=>setRiskEditor(null)} onSaved={()=>{setRiskEditor(null);onChanged();}}/>}
    {source.topRisks&&<p>Ranked by the configured database score. Risks with missing scores are excluded, not treated as low risk.</p>}
+   {commercial&&canManage&&commercialOpen&&<CommercialEditor table={source.table!} projectId={projectId} onClose={()=>setCommercialOpen(false)} onSaved={()=>{setCommercialOpen(false);onChanged();}}/>}
    {state==="loading"&&<p role="status">Loading authorized records…</p>}
    {state==="error"&&<p role="alert">Records could not be loaded. Access may be restricted or the service unavailable.</p>}
    {state==="ready"&&rows.length===0&&<p>No records visible to your account. This does not indicate that no records exist.</p>}
