@@ -4,9 +4,10 @@ import { createClient } from "@/lib/supabase/client";
 import ScheduleEditor from "./schedule-editor";
 import WorkflowAction from "./workflow-action";
 import ChangeRequestEditor from "./change-request-editor";
+import RiskEditor from "./risk-editor";
 
 type Column = [field:string,label:string];
-type Source = {title:string;table?:string;columns:Column[];order?:string;rpc?:boolean};
+type Source = {title:string;table?:string;columns:Column[];order?:string;rpc?:boolean;topRisks?:boolean};
 const scheduleColumns:Column[]=[["baseline_start_date","Original baseline start"],["approved_revised_start_date","Approved revised start"],["forecast_start_date","Forecast start"],["actual_start_date","Actual start"],["baseline_due_date","Original baseline due"],["approved_revised_due_date","Approved revised due"],["forecast_due_date","Forecast due"],["actual_due_date","Actual due"],["progress_percent","Progress (%)"],["status","Status"]];
 const modules:Record<string,Source[]>={
  "Schedule & Activities":[{title:"Schedule activities",table:"project_activities",order:"activity_code",columns:[["activity_code","Code"],["name","Activity"],...scheduleColumns]}],
@@ -16,7 +17,7 @@ const modules:Record<string,Source[]>={
  "Contract":[{title:"Contract register",table:"project_contracts",order:"contract_reference",columns:[["contract_reference","Reference"],["contract_title","Contract"],["status","Status"],["signed_date","Signed"],["contractual_end_date","Contractual end"],["scope_summary","Scope"],["payment_terms","Payment terms"],["currency_code","Currency"],["original_contract_value","Original value"]]}],
  "Finance":[{title:"Financial terms",table:"project_financial_terms",columns:[["currency_code","Currency"],["original_contract_value","Original value"],["approved_variations","Approved variations"],["revised_contract_value","Revised value"],["tax_rate","Tax rate"],["retention_rate","Retention rate"],["payment_terms","Payment terms"]]}],
  "Payments":[{title:"Invoices",table:"project_invoices",order:"invoice_reference",columns:[["invoice_reference","Reference"],["status","Status"],["issue_date","Issued"],["due_date","Due"],["currency_code","Currency"],["total_amount","Total"]]},{title:"Cash transactions",table:"project_cash_transactions",order:"transaction_reference",columns:[["transaction_reference","Reference"],["transaction_type","Type"],["status","Status"],["transaction_date","Date"],["currency_code","Currency"],["amount","Amount"]]}],
- "Risks":[{title:"Risk register",table:"project_risks",order:"risk_reference",columns:[["risk_reference","Reference"],["title","Risk"],["probability_level","Probability"],["impact_level","Impact"],["risk_score","Configured score"],["status","Status"],["mitigation_plan","Mitigation"],["review_date","Review date"]]}],
+ "Risks":[{title:"Top 5 scored risks without a resolution date",table:"project_risks",topRisks:true,columns:[["risk_reference","Reference"],["title","Risk"],["risk_score","Configured score"],["status","Status"],["review_date","Review date"],["is_escalated","Escalated"]]},{title:"Risk register",table:"project_risks",order:"risk_reference",columns:[["risk_reference","Reference"],["title","Risk"],["probability_level","Probability"],["impact_level","Impact"],["risk_score","Configured score"],["status","Status"],["mitigation_plan","Mitigation"],["review_date","Review date"],["target_resolution_date","Target resolution"],["resolved_date","Actual resolution"],["trend","Trend"],["is_escalated","Escalated"]]}],
  "Licenses":[{title:"License register",table:"project_licenses",order:"license_reference",columns:[["license_reference","Reference"],["license_name","License"],["provider","Provider"],["quantity","Quantity"],["expiry_date","Expiry"],["renewal_notice_date","Renewal notice"],["status","Status"]]}],
  "Team":[{title:"Project team directory",rpc:true,columns:[["display_name","Team member"],["project_role","Role"],["job_title","Job title"]]}],
  "Weekly Updates":[{title:"Weekly updates",table:"project_weekly_updates",order:"week_start",columns:[["week_start","Week start"],["week_end","Week end"],["status","Status"],["overall_progress_percent","Progress (%)"],["reported_health_status","PM-reported health"],["reported_health_reason","Health reason"],["achievements","Achievements"],["issues_and_blockers","Issues / blockers"],["decisions_required","Decisions required"]]}],
@@ -64,6 +65,8 @@ function Records({projectId,source,onChanged}:{projectId:string;source:Source;on
  const kind=source.table==="project_activities"?"activity":source.table==="project_milestones"?"milestone":null;
  const [canManage,setCanManage]=useState(false);
  const isCR=source.table==="project_change_requests";
+ const isRisk=source.table==="project_risks"&&!source.topRisks;
+ const [riskEditor,setRiskEditor]=useState<{record?:Row}|null>(null);
  const [crEditor,setCREditor]=useState<{record?:Row}|null>(null);
  const workflow=source.table==="project_milestone_rebaseline_requests"?"rebaseline":source.table==="contract_deliverables"?"deliverable":null;
  const [workflowRecord,setWorkflowRecord]=useState<Row|null>(null);
@@ -71,7 +74,7 @@ function Records({projectId,source,onChanged}:{projectId:string;source:Source;on
  const [notice,setNotice]=useState("");
  useEffect(()=>{
    let live=true;setCanManage(false);
-   if(!kind&&!isCR)return;
+   if(!kind&&!isCR&&!isRisk)return;
    async function check(){try{
      const supabase=createClient();const a=await supabase.auth.getClaims();const uid=a.data?.claims?.sub;if(a.error||!uid)return;
      const now=new Date().toISOString();
@@ -82,7 +85,7 @@ function Records({projectId,source,onChanged}:{projectId:string;source:Source;on
      if(live&&!roles.error&&!members.error)setCanManage([...(roles.data??[]),...(members.data??[])].some(r=>!r.effective_to||Date.parse(r.effective_to)>Date.parse(now)));
    }catch{if(live)setCanManage(false);}}
    void check();return ()=>{live=false;};
- },[projectId,kind,isCR]);
+ },[projectId,kind,isCR,isRisk]);
  useEffect(()=>{
    let live=true;
    setState("loading");setRows([]);setTotal(null);
@@ -96,7 +99,11 @@ function Records({projectId,source,onChanged}:{projectId:string;source:Source;on
          const data=(r.data??[]) as Row[];
          setTotal(data.length);setRows(data.slice(page*PAGE,(page+1)*PAGE));
        }else{
-         const r=await supabase.from(source.table!).select([...new Set([...source.columns.map(c=>c[0]),...(kind?["id","updated_at"]:[]),...(isCR?["id","description","justification","requested_by","assigned_to","workflow_version_id","implementation_owner_id"]:[]),...(workflow==="rebaseline"?["id","requested_by"]:workflow==="deliverable"?["id","status","owner_user_id","reviewer_user_id"]:[])])].join(","),{count:"exact"}).eq("project_id",projectId).order(source.order??"id",{ascending:true}).order("id",{ascending:true}).range(page*PAGE,(page+1)*PAGE-1);
+         if(source.topRisks){
+           const r=await supabase.from("project_risks").select(source.columns.map(c=>c[0]).join(",")).eq("project_id",projectId).is("resolved_date",null).not("risk_score","is",null).order("risk_score",{ascending:false,nullsFirst:false}).order("id",{ascending:true}).limit(5);
+           if(!live)return;if(r.error){setState("error");return;}setRows((r.data??[]) as unknown as Row[]);setTotal(r.data?.length??0);setState("ready");return;
+         }
+         const r=await supabase.from(source.table!).select([...new Set([...source.columns.map(c=>c[0]),...(kind?["id","updated_at"]:[]),...(isRisk?["id","updated_at","description","category","cause","consequence","response_strategy","contingency_plan","owner_user_id","identified_date"]:[]),...(isCR?["id","description","justification","requested_by","assigned_to","workflow_version_id","implementation_owner_id"]:[]),...(workflow==="rebaseline"?["id","requested_by"]:workflow==="deliverable"?["id","status","owner_user_id","reviewer_user_id"]:[])])].join(","),{count:"exact"}).eq("project_id",projectId).order(source.order??"id",{ascending:true}).order("id",{ascending:true}).range(page*PAGE,(page+1)*PAGE-1);
          if(!live)return;
          if(r.error){setState("error");return;}
          setRows((r.data??[]) as unknown as Row[]);setTotal(r.count);
@@ -105,17 +112,19 @@ function Records({projectId,source,onChanged}:{projectId:string;source:Source;on
      }catch{if(live)setState("error");}
    }
    void load();return ()=>{live=false;};
- },[projectId,source,page,revision,kind,workflow,isCR]);
+ },[projectId,source,page,revision,kind,workflow,isCR,isRisk]);
  return <section style={{margin:"20px 0"}}>
-   <div className="panel-heading"><h3>{source.title}</h3>{isCR&&canManage&&!crEditor&&<button type="button" className="secondary-button" onClick={()=>setCREditor({})}>Add change request</button>}{kind&&canManage&&!editor&&<button type="button" className="secondary-button" onClick={()=>{setNotice("");setEditor({mode:"create"});}}>Add {kind}</button>}<button type="button" className="secondary-button" onClick={()=>setRevision(r=>r+1)}>Refresh</button></div>
+   <div className="panel-heading"><h3>{source.title}</h3>{isRisk&&canManage&&!riskEditor&&<button type="button" className="secondary-button" onClick={()=>setRiskEditor({})}>Add risk</button>}{isCR&&canManage&&!crEditor&&<button type="button" className="secondary-button" onClick={()=>setCREditor({})}>Add change request</button>}{kind&&canManage&&!editor&&<button type="button" className="secondary-button" onClick={()=>{setNotice("");setEditor({mode:"create"});}}>Add {kind}</button>}<button type="button" className="secondary-button" onClick={()=>setRevision(r=>r+1)}>Refresh</button></div>
    {notice&&<p role="status">{notice}</p>}
    {kind&&canManage&&editor&&<ScheduleEditor key={editor.mode+String(editor.record?.id??"new")} projectId={projectId} kind={kind} mode={editor.mode} record={editor.record} onCancel={()=>setEditor(null)} onSaved={()=>{setNotice(editor.mode==="rebaseline"?"Rebaseline request submitted.":"Record saved.");setEditor(null);onChanged();}}/>}
    {workflow&&workflowRecord&&<WorkflowAction key={String(workflowRecord.id)} mode={workflow} projectId={projectId} record={workflowRecord} onClose={()=>setWorkflowRecord(null)} onSaved={()=>{setWorkflowRecord(null);onChanged();}}/>}
    {isCR&&crEditor&&<ChangeRequestEditor projectId={projectId} record={crEditor.record} onClose={()=>setCREditor(null)} onSaved={()=>{setCREditor(null);onChanged();}}/>}
+   {isRisk&&canManage&&riskEditor&&<RiskEditor key={String(riskEditor.record?.id??"new")} projectId={projectId} record={riskEditor.record} onClose={()=>setRiskEditor(null)} onSaved={()=>{setRiskEditor(null);onChanged();}}/>}
+   {source.topRisks&&<p>Ranked by the configured database score. Risks with missing scores are excluded, not treated as low risk.</p>}
    {state==="loading"&&<p role="status">Loading authorized records…</p>}
    {state==="error"&&<p role="alert">Records could not be loaded. Access may be restricted or the service unavailable.</p>}
    {state==="ready"&&rows.length===0&&<p>No records visible to your account. This does not indicate that no records exist.</p>}
-   {state==="ready"&&rows.length>0&&<div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",textAlign:"left"}}><thead><tr>{source.columns.map(([field,label])=><th key={field} scope="col" style={{padding:10,verticalAlign:"top"}}>{label}</th>)}{((kind&&canManage)||workflow||isCR)&&<th scope="col">Actions</th>}</tr></thead><tbody>{rows.map((record,i)=><tr key={i} style={{borderTop:"1px solid #e7ebf1"}}>{source.columns.map(([field])=><td key={field} style={{padding:10,verticalAlign:"top",minWidth:90,whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{record[field]===null||record[field]===undefined||record[field]===""?"Not reported":String(record[field])}</td>)}{kind&&canManage&&<td style={{padding:10}}><button type="button" className="secondary-button" disabled={!!editor} onClick={()=>{setNotice("");setEditor({mode:"edit",record});}}>Edit</button>{kind==="milestone"&&<button type="button" className="secondary-button" disabled={!!editor} onClick={()=>{setNotice("");setEditor({mode:"rebaseline",record});}}>Request rebaseline</button>}</td>}{workflow&&<td style={{padding:10}}><button type="button" className="secondary-button" disabled={!!workflowRecord} onClick={()=>setWorkflowRecord(record)}>{workflow==="rebaseline"?"Review request":"Submission & acceptance"}</button></td>}{isCR&&<td style={{padding:10}}><button type="button" className="secondary-button" disabled={!!crEditor} onClick={()=>setCREditor({record})}>Open change request</button></td>}</tr>)}</tbody></table></div>}
+   {state==="ready"&&rows.length>0&&<div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",textAlign:"left"}}><thead><tr>{source.columns.map(([field,label])=><th key={field} scope="col" style={{padding:10,verticalAlign:"top"}}>{label}</th>)}{((kind&&canManage)||workflow||isCR||(isRisk&&canManage))&&<th scope="col">Actions</th>}</tr></thead><tbody>{rows.map((record,i)=><tr key={i} style={{borderTop:"1px solid #e7ebf1"}}>{source.columns.map(([field])=><td key={field} style={{padding:10,verticalAlign:"top",minWidth:90,whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{record[field]===null||record[field]===undefined||record[field]===""?(field==="risk_score"?"Not calculated":"Not reported"):String(record[field])}</td>)}{kind&&canManage&&<td style={{padding:10}}><button type="button" className="secondary-button" disabled={!!editor} onClick={()=>{setNotice("");setEditor({mode:"edit",record});}}>Edit</button>{kind==="milestone"&&<button type="button" className="secondary-button" disabled={!!editor} onClick={()=>{setNotice("");setEditor({mode:"rebaseline",record});}}>Request rebaseline</button>}</td>}{workflow&&<td style={{padding:10}}><button type="button" className="secondary-button" disabled={!!workflowRecord} onClick={()=>setWorkflowRecord(record)}>{workflow==="rebaseline"?"Review request":"Submission & acceptance"}</button></td>}{isCR&&<td style={{padding:10}}><button type="button" className="secondary-button" disabled={!!crEditor} onClick={()=>setCREditor({record})}>Open change request</button></td>}{isRisk&&canManage&&<td style={{padding:10}}><button type="button" className="secondary-button" disabled={!!riskEditor} onClick={()=>setRiskEditor({record})}>Edit risk</button></td>}</tr>)}</tbody></table></div>}
    {state==="ready"&&(page>0||(total??0)>PAGE)&&<div style={{display:"flex",gap:12,alignItems:"center",marginTop:12}}><button type="button" className="secondary-button" disabled={page===0} onClick={()=>setPage(p=>p-1)}>Previous</button><span>Page {page+1} · {total??"Unknown"} visible records</span><button type="button" className="secondary-button" disabled={total!==null?(page+1)*PAGE>=total:rows.length<PAGE} onClick={()=>setPage(p=>p+1)}>Next</button></div>}
  </section>;
 }
