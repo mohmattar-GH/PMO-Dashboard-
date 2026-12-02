@@ -6,6 +6,8 @@ import ProjectsRegister from "./projects-register";
 import ExecutiveRiskAttention from "./executive-risk-attention";
 import NotificationCentre from "./notification-centre";
 import PortfolioTimeline from "./portfolio-timeline";
+import ExecutiveLayout from "./executive-layout";
+import ExecutivePhases from "./executive-phases";
 
 export type DashboardData = {
   profileName: string | null;
@@ -88,49 +90,28 @@ export default function DashboardShell({ email, data }: { email: string; data: D
 }
 
 function Overview({ data }: { data: DashboardData }) {
-  return <>
-    <section className="reporting-strip">
-      <div><span className="strip-label">REPORTING PERIOD</span><strong>Current portfolio</strong><small>Weekly executive review</small></div>
-      <div><span className="strip-label">SNAPSHOT STATUS</span><strong className="status-muted">{data.latestSnapshot?.snapshot_status ?? "Not generated"}</strong><small>{data.latestSnapshot ? "Latest finalized portfolio snapshot" : "No historical reporting cycle is available yet"}</small></div>
-      <div><span className="strip-label">PORTFOLIO COVERAGE</span><strong>{data.counts.projects === null ? "Unavailable" : data.counts.projects + " projects loaded"}</strong><small>{data.projectsError ? "Project register query needs attention" : "Based on records visible to your account"}</small></div>
-      <div className="strip-action"><button className="secondary-button" disabled title="Available after reporting cycles are configured">View snapshots <span>↗</span></button></div>
-    </section>
-
-    <div className="section-heading"><div><span className="section-kicker">01 / PERFORMANCE AT A GLANCE</span><h2>Portfolio indicators</h2></div><span className="section-context">Live data · Role-filtered</span></div>
-    <section className="metric-grid">
-      <MetricCard label="Projects in register" value={data.counts.projects} note="Visible project records" />
-      <MetricCard label="Milestones" value={data.counts.milestones} note="Visible milestone records" />
-      <MetricCard label="Open change requests" value={data.counts.changeRequests} note="Not closed, cancelled or rejected" />
-      <MetricCard label="Deliverables not accepted" value={data.counts.deliverables} note="PM acceptance is explicit" />
-      <MetricCard label="Unread notifications" value={data.counts.unreadNotifications} note="Assigned to your account" />
-    </section>
-
-    <div className="overview-grid">
-      <section className="panel phase-panel"><div className="panel-heading"><div><span className="section-kicker">02 / LIFECYCLE</span><h2>Project phase distribution</h2></div><span className="panel-menu">···</span></div>
-        <div className="empty-chart"><div className="empty-ring"><div><strong>{data.counts.projects ?? "—"}</strong><span>PROJECTS</span></div></div><div className="empty-copy"><strong>{data.counts.projects ? "Phase breakdown is next" : "No visible project data"}</strong><p>Project phase distribution will populate from the configured lifecycle and project register. Phase names and lifecycle rules remain administrator-configurable.</p></div></div>
-        <div className="panel-footnote">Source: Project Register · Lifecycle configuration</div>
+  return <ExecutiveLayout admin={data.activeRoles.includes("platform_admin")&&!data.profilePending} widgets={{
+    portfolio_summary:<>
+      <section className="reporting-strip">
+        <div><span className="strip-label">REPORTING PERIOD</span><strong>Current portfolio</strong><small>Weekly executive review</small></div>
+        <div><span className="strip-label">SNAPSHOT STATUS</span><strong className="status-muted">{data.latestSnapshot?.snapshot_status ?? "Not generated"}</strong><small>{data.latestSnapshot ? "Latest visible portfolio snapshot" : "No historical reporting cycle is available yet"}</small></div>
+        <div><span className="strip-label">PORTFOLIO COVERAGE</span><strong>{data.counts.projects===null?"Unavailable":data.counts.projects+" visible projects"}</strong><small>{data.projectsError?"Project register query needs attention":"Role-filtered live data"}</small></div>
+        <div className="strip-action"><button className="secondary-button" disabled title="Reporting workflow connection pending">View snapshots <span>↗</span></button></div>
       </section>
-
-      <section className="panel attention-panel"><div className="panel-heading"><div><span className="section-kicker">03 / MANAGEMENT ATTENTION</span><h2>Items requiring attention</h2></div><span className="attention-count">{data.counts.unreadNotifications ?? "—"}</span></div>
-        <ExecutiveRiskAttention projects={data.projects}/><p><small>Unread notifications: {data.counts.unreadNotifications??"Unavailable"}. Open Notification Centre to review and acknowledge assigned items.</small></p>
-        <div className="panel-footnote">No items does not imply that project health is Green.</div>
+      <div className="section-heading"><div><span className="section-kicker">01 / PERFORMANCE AT A GLANCE</span><h2>Portfolio indicators</h2></div><span className="section-context">Live data · Role-filtered</span></div>
+      <section className="metric-grid">
+        <MetricCard label="Projects in register" value={data.counts.projects} note="Visible project records"/>
+        <MetricCard label="Milestones" value={data.counts.milestones} note="Visible milestone records"/>
+        <MetricCard label="Open change requests" value={data.counts.changeRequests} note="Not closed, cancelled or rejected"/>
+        <MetricCard label="Deliverables not accepted" value={data.counts.deliverables} note="PM acceptance is explicit"/>
+        <MetricCard label="Unread notifications" value={data.counts.unreadNotifications} note="Assigned to your account"/>
       </section>
-
-      <section className="panel wide-panel"><div className="panel-heading"><div><span className="section-kicker">04 / DELIVERY CONFIDENCE</span><h2>Projects register</h2></div><span className="panel-menu">···</span></div>
-        <div className="empty-table">
-          <div className="empty-table-head"><span>PROJECT</span><span>CODE</span><span>STATUS</span><span>TARGET END</span></div>
-          {data.projects.length ? data.projects.slice(0,8).map(project => <div className="project-table-row" key={project.id}><strong>{project.name}</strong><span>{project.project_code}</span><span>{project.lifecycle_status}</span><span>{project.target_end_date ?? "Not set"}</span></div>) : <div className="empty-table-body"><strong>{data.projectsError ? "Project data is unavailable" : "No project records are visible"}</strong><span>Once a project is registered and your account is authorized, it will appear here. Missing data is not classified as Green.</span></div>}
-        </div>
-        <div className="panel-footnote">Project visibility is restricted by project membership and global role.</div>
-      </section>
-
-      <section className="panel phase-changes-panel"><div className="panel-heading"><div><span className="section-kicker">05 / LIFECYCLE MOVEMENT</span><h2>Recent phase changes</h2></div><span className="panel-menu">···</span></div>
-        <div className="timeline-empty"><span className="timeline-line" /><div><strong>Phase history feed pending</strong><p>Approved lifecycle transitions will be listed with actor, date and audit context.</p></div></div>
-        <div className="panel-footnote">Source: Project phase history</div>
-      </section>
-    </div>
-    <section className="governance-note"><span className="governance-icon">i</span><p><strong>Reporting integrity is active.</strong> KPI values, status thresholds and health classifications will be calculated from approved configuration versions. Empty or incomplete source data will never be silently treated as a positive status.</p></section>
-  </>;
+    </>,
+    project_health:<section className="panel attention-panel"><div className="panel-heading"><div><span className="section-kicker">MANAGEMENT ATTENTION</span><h2>Items requiring attention</h2></div></div><ExecutiveRiskAttention projects={data.projects}/><p><small>Unread notifications: {data.counts.unreadNotifications??"Unavailable"}. Open Notification Centre to review assigned items.</small></p><div className="panel-footnote">No items does not imply that project health is Green.</div></section>,
+    project_phase:<ExecutivePhases projects={data.projects} projectCount={data.counts.projects}/>,
+    project_register:<section className="panel"><div className="panel-heading"><div><span className="section-kicker">DELIVERY CONFIDENCE</span><h2>Projects register</h2></div></div><div className="empty-table"><div className="empty-table-head"><span>PROJECT</span><span>CODE</span><span>STATUS</span><span>TARGET END</span></div>{data.projects.length?data.projects.slice(0,8).map(project=><div className="project-table-row" key={project.id}><strong>{project.name}</strong><span>{project.project_code}</span><span>{project.lifecycle_status}</span><span>{project.target_end_date??"Not set"}</span></div>):<div className="empty-table-body"><strong>{data.projectsError?"Project data is unavailable":"No project records are visible"}</strong><span>Missing data is not classified as Green.</span></div>}</div><div className="panel-footnote">Project visibility is restricted by project membership and global role.</div></section>,
+    data_quality:<section className="governance-note"><span className="governance-icon">i</span><p><strong>Reporting integrity.</strong> KPI and health calculations must use approved configuration versions. Empty or incomplete source data is not treated as a positive status.</p></section>
+  }}/>;
 }
 
 function SectionPlaceholder({ title }: { title: string }) {
