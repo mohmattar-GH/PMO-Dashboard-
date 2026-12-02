@@ -4,6 +4,7 @@
 import { useMemo, useState } from "react";
 import ProjectsRegister from "./projects-register";
 import ExecutiveRiskAttention from "./executive-risk-attention";
+import NotificationCentre from "./notification-centre";
 
 export type DashboardData = {
   profileName: string | null;
@@ -67,7 +68,7 @@ export default function DashboardShell({ email, data }: { email: string; data: D
     <main className="main-area">
       <header className="topbar">
         <div className="breadcrumbs"><span>PMO Workspace</span><b>/</b><strong>{active}</strong></div>
-        <div className="topbar-actions"><button className="icon-button" aria-label="Search" title="Search">⌕</button><button className="icon-button notification-button" aria-label="Notifications" title="Notifications">♧</button>
+        <div className="topbar-actions"><button className="icon-button" aria-label="Search" title="Search">⌕</button><button className="icon-button notification-button" aria-label="Notifications" title="Notifications" onClick={()=>setActive("Notification Centre")}>♧</button>
           <div className="profile-chip"><span className="avatar">{initials}</span><span className="profile-email">{data.profileName ?? email}</span></div>
           <form action="/auth/signout" method="post"><button className="signout-button" type="submit">Sign out</button></form>
         </div>
@@ -78,7 +79,7 @@ export default function DashboardShell({ email, data }: { email: string; data: D
           <div className="heading-meta"><span className="live-label"><i /> LIVE WORKSPACE</span><span className="as-of">Reporting snapshot <strong>{snapshotDate ?? "Not yet generated"}</strong></span></div>
         </div>
         {!data.hasPlatformAccess && <section className="setup-alert"><strong>Account access setup is incomplete.</strong><span>Your sign-in is valid, but no active PMO role/profile is assigned. A platform administrator must provision your user profile and role before project data becomes available. This is an access-control requirement, not a dashboard data issue.</span></section>}
-        {active === "Executive Overview" ? <Overview data={data} /> : active === "Projects Register" ? <ProjectsRegister data={data} /> : <SectionPlaceholder title={active} />}
+        {active === "Executive Overview" ? <Overview data={data} /> : active === "Projects Register" ? <ProjectsRegister data={data} /> : active === "Notification Centre" ? <NotificationCentre projects={data.projects}/> : <SectionPlaceholder title={active} />}
         <footer className="page-footer"><span>EXECUTIVE PPM PLATFORM</span><span>Data visibility is governed by assigned role and project access.</span></footer>
       </div>
     </main>
@@ -110,7 +111,7 @@ function Overview({ data }: { data: DashboardData }) {
       </section>
 
       <section className="panel attention-panel"><div className="panel-heading"><div><span className="section-kicker">03 / MANAGEMENT ATTENTION</span><h2>Items requiring attention</h2></div><span className="attention-count">{data.counts.unreadNotifications ?? "—"}</span></div>
-        <ExecutiveRiskAttention projects={data.projects}/><p><small>Unread notifications: {data.counts.unreadNotifications??"Unavailable"}. The notification inbox is not yet connected.</small></p>
+        <ExecutiveRiskAttention projects={data.projects}/><p><small>Unread notifications: {data.counts.unreadNotifications??"Unavailable"}. Open Notification Centre to review and acknowledge assigned items.</small></p>
         <div className="panel-footnote">No items does not imply that project health is Green.</div>
       </section>
 
