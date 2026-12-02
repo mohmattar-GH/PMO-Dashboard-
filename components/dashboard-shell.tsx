@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import ProjectsRegister from "./projects-register";
 import ExecutiveRiskAttention from "./executive-risk-attention";
 import NotificationCentre from "./notification-centre";
+import PortfolioTimeline from "./portfolio-timeline";
 
 export type DashboardData = {
   profileName: string | null;
@@ -79,7 +80,7 @@ export default function DashboardShell({ email, data }: { email: string; data: D
           <div className="heading-meta"><span className="live-label"><i /> LIVE WORKSPACE</span><span className="as-of">Reporting snapshot <strong>{snapshotDate ?? "Not yet generated"}</strong></span></div>
         </div>
         {!data.hasPlatformAccess && <section className="setup-alert"><strong>Account access setup is incomplete.</strong><span>Your sign-in is valid, but no active PMO role/profile is assigned. A platform administrator must provision your user profile and role before project data becomes available. This is an access-control requirement, not a dashboard data issue.</span></section>}
-        {active === "Executive Overview" ? <Overview data={data} /> : active === "Projects Register" ? <ProjectsRegister data={data} /> : active === "Notification Centre" ? <NotificationCentre projects={data.projects}/> : <SectionPlaceholder title={active} />}
+        {active === "Executive Overview" ? <Overview data={data} /> : active === "Projects Register" ? <ProjectsRegister data={data} /> : active === "Notification Centre" ? <NotificationCentre projects={data.projects}/> : active === "Master Schedule" ? <PortfolioTimeline key="master" mode="master" projects={data.projects}/> : active === "Payments & Risk Timeline" ? <PortfolioTimeline key="payment-risk" mode="payment-risk" projects={data.projects}/> : <SectionPlaceholder title={active} />}
         <footer className="page-footer"><span>EXECUTIVE PPM PLATFORM</span><span>Data visibility is governed by assigned role and project access.</span></footer>
       </div>
     </main>
