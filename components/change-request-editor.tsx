@@ -13,6 +13,9 @@ export default function ChangeRequestEditor({projectId,record,onClose,onSaved}:{
  const [team,setTeam]=useState<Choice[]>([]);
  const [managers,setManagers]=useState<Choice[]>([]);
  const [versions,setVersions]=useState<Choice[]>([]);
+ const [contracts,setContracts]=useState<Choice[]>([]);
+ const [contractsError,setContractsError]=useState("");
+ const [variation,setVariation]=useState<Row|null>(null);
  const [version,setVersion]=useState(str(record?.workflow_version_id));
  const [dimensions,setDimensions]=useState<Row[]>([]);
  const [impacts,setImpacts]=useState<Row[]>([]);
@@ -42,6 +45,10 @@ export default function ChangeRequestEditor({projectId,record,onClose,onSaved}:{
  if(!live)return;
  const r=(roles.data??[]).filter(x=>active(x,now)),m=(members.data??[]).filter(x=>active(x,now));
  setUid(u);setPM(m.some(x=>x.project_role==="project_manager"));setAdmin(r.some(x=>x.role_code==="platform_admin"));setFinance(r.some(x=>x.role_code==="finance_admin")||m.some(x=>x.project_role==="finance"));
+ const contractResult=await s.from("project_contracts").select("id,contract_reference,contract_title").eq("project_id",projectId).order("contract_reference").limit(200);
+ if(!live)return;
+ if(contractResult.error)setContractsError("Contract options are unavailable.");else setContracts((contractResult.data??[]).map(c=>({id:c.id,name:c.contract_reference+" · "+c.contract_title})));
+ if(record?.contract_variation_id){const v=await s.from("project_contract_variations").select("id,variation_reference,status,amount_delta,currency_code").eq("project_id",projectId).eq("id",str(record.contract_variation_id)).maybeSingle();if(live){if(v.error)setContractsError("Linked variation could not be loaded.");else setVariation(v.data);}}
  const t=(people.data??[]) as Row[];
  setTeam(Array.from(new Map(t.map(x=>[str(x.user_id),{id:str(x.user_id),name:str(x.display_name)||str(x.user_id)}])).values()));
  setManagers(t.filter(x=>x.project_role==="project_manager").map(x=>({id:str(x.user_id),name:str(x.display_name)||str(x.user_id)})));
@@ -62,13 +69,13 @@ export default function ChangeRequestEditor({projectId,record,onClose,onSaved}:{
  const canVerify=record?.status==="implemented"&&canManage;
  const canClose=record?.status==="verified"&&canManage;
  async function saveDraft(e:FormEvent<HTMLFormElement>){e.preventDefault();if(busy||!canManage||!draft)return;const f=new FormData(e.currentTarget),g=(k:string)=>str(f.get(k)).trim();setBusy(true);setError("");try{
- const s=createClient();const values={title:g("title"),description:g("description"),justification:g("justification"),assigned_to:g("manager")||null,workflow_version_id:version||null};
+ const s=createClient();const values={title:g("title"),description:g("description"),justification:g("justification"),assigned_to:g("manager")||null,workflow_version_id:version||null,contract_id:record?.contract_variation_id||contractsError?record?.contract_id??null:g("contract")||null};
  if(!values.title||!values.description||!values.justification)throw Error("Complete all required fields.");
  if(record&&impacts.length&&version!==record.workflow_version_id)throw Error("The configuration cannot be changed after impact rows have been saved.");
  const r=record?await s.from("project_change_requests").update(values).eq("project_id",projectId).eq("id",str(record.id)).eq("status","draft").select("id").maybeSingle():await s.from("project_change_requests").insert({...values,project_id:projectId,cr_reference:g("reference"),requested_by:uid}).select("id").single();
  if(r.error||!r.data)throw Error(r.error?.message??"No draft saved.");onSaved();
  }catch(e){setError(e instanceof Error?e.message:"Draft not saved.");}finally{setBusy(false);}}
- async function saveImpact(e:FormEvent<HTMLFormElement>,dimension:string){e.preventDefault();if(!record||busy||!draft||!canAssess||version!==record.workflow_version_id)return;const f=new FormData(e.currentTarget),g=(k:string)=>str(f.get(k)).trim(),status=g("assessment");setBusy(true);setError("");setNotice("");try{
+ async function saveImpact(e:FormEvent<HTMLFormElement>,dimension:string){e.preventDefault();if(!record||busy||!draft||!canAssess||record.contract_variation_id||version!==record.workflow_version_id)return;const f=new FormData(e.currentTarget),g=(k:string)=>str(f.get(k)).trim(),status=g("assessment");setBusy(true);setError("");setNotice("");try{
  const amount=g("cost"),days=g("days"),currency=g("currency").toUpperCase();
  if(status==="assessed"&&!g("summary"))throw Error("Enter assessment summary.");
  if(status==="not_applicable"&&!g("na"))throw Error("Explain why this dimension does not apply.");
@@ -87,6 +94,7 @@ export default function ChangeRequestEditor({projectId,record,onClose,onSaved}:{
  else throw Error("Select an authorized action.");
  if(r.error||!r.data)throw Error(r.error?.message??"Action not confirmed.");onSaved();
  }catch(e){setError(e instanceof Error?e.message:"Action failed.");}finally{setBusy(false);}}
+ async function createVariation(){if(!record||!draft||!canManage||!record.contract_id||record.contract_variation_id||busy)return;setBusy(true);setError("");try{const r=await createClient().rpc("create_change_request_contract_variation",{p_change_request_id:record.id});if(r.error||!r.data)throw Error(r.error?.message??"Variation creation not confirmed.");onSaved();}catch(e){setError(e instanceof Error?e.message:"Variation creation failed.");}finally{setBusy(false);}}
  const opts=canSubmit?[["submit","Submit to PM"]]:canDecide?[["accept","Accept change"],["reject","Reject change"]]:canImplement?[["implement","Update implementation"]]:canVerify?[["verify","Verify implementation"]]:canClose?[["close","Close change request"]]:[];
  const requiredComplete=dimensions.some(d=>d.is_required)&&dimensions.filter(d=>d.is_required).every(d=>impacts.some(i=>i.impact_dimension===d.dimension_code&&["assessed","not_applicable"].includes(str(i.assessment_status))));
  return <section style={{margin:"20px 0"}}><h3>{record?"Change Request · "+str(record.cr_reference):"Register Change Request"}</h3>
@@ -95,13 +103,15 @@ export default function ChangeRequestEditor({projectId,record,onClose,onSaved}:{
  {!record&&<label>Reference <input name="reference" required/></label>}<label>Title <input name="title" defaultValue={str(record?.title)} required/></label><label>Description <textarea name="description" defaultValue={str(record?.description)} required/></label><label>Justification <textarea name="justification" defaultValue={str(record?.justification)} required/></label>
  <label>Responsible PM <select name="manager" defaultValue={str(record?.assigned_to)}><option value="">Not assigned</option>{managers.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
  <label>Impact configuration <select value={version} disabled={impacts.length>0} onChange={e=>setVersion(e.target.value)}><option value="">Not configured</option>{versions.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select></label>
+ <label>Contract <select name="contract" disabled={!!record?.contract_variation_id||!!contractsError} defaultValue={str(record?.contract_id)}><option value="">Not linked</option>{record?.contract_id&&!contracts.some(c=>c.id===record.contract_id)&&<option value={str(record.contract_id)}>Existing linked contract</option>}{contracts.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>{contractsError&&<p role="alert">{contractsError}</p>}
  {!versions.length&&<p>No published effective impact configuration exists. A draft may be saved; submission requires configuration.</p>}
  </fieldset><button className="secondary-button" type="submit" disabled={busy}>Save draft</button></form>}
  {record&&<><p><strong>Status:</strong> {str(record.status)} · {str(record.title)}</p><p>{str(record.description)}</p><p>Justification: {str(record.justification)}</p>
  <h4>Impact assessment</h4>{dimensionError&&<p role="alert">{dimensionError}</p>}{dimensionsLoading&&<p>Loading dimensions…</p>}{!dimensionsLoading&&!dimensions.length&&<p>No assessment dimensions visible.</p>}
  {dimensions.map(d=>{const i=impacts.find(x=>x.impact_dimension===d.dimension_code);return <form key={str(d.dimension_code)+":"+reload} onSubmit={e=>saveImpact(e,str(d.dimension_code))} style={{display:"grid",gap:6,borderTop:"1px solid #ddd",padding:12,maxWidth:640}}><strong>{str(d.dimension_label)}{d.is_required?" (required)":""}</strong>
- <fieldset disabled={busy||!draft||!canAssess||version!==record.workflow_version_id} style={{display:"grid",gap:6,border:0,padding:0}}><label>Assessment <select name="assessment" defaultValue={str(i?.assessment_status)||"not_assessed"}><option value="not_assessed">Not assessed</option><option value="assessed">Assessed</option><option value="not_applicable">Not applicable</option></select></label><label>Impact summary <textarea name="summary" defaultValue={str(i?.impact_summary)}/></label><label>Not applicable reason <textarea name="na" defaultValue={str(i?.not_applicable_reason)}/></label><label>Cost delta <input name="cost" type="number" step="0.01" defaultValue={str(i?.cost_delta)}/></label><label>Currency <input name="currency" maxLength={3} defaultValue={str(i?.currency_code)}/></label><label>Schedule impact (days) <input name="days" type="number" step={1} defaultValue={str(i?.schedule_impact_days)}/></label></fieldset>
- {draft&&canAssess&&version===record.workflow_version_id&&<button type="submit" className="secondary-button" disabled={busy}>Save assessment</button>}</form>;})}
+ <fieldset disabled={busy||!draft||!canAssess||!!record.contract_variation_id||version!==record.workflow_version_id} style={{display:"grid",gap:6,border:0,padding:0}}><label>Assessment <select name="assessment" defaultValue={str(i?.assessment_status)||"not_assessed"}><option value="not_assessed">Not assessed</option><option value="assessed">Assessed</option><option value="not_applicable">Not applicable</option></select></label><label>Impact summary <textarea name="summary" defaultValue={str(i?.impact_summary)}/></label><label>Not applicable reason <textarea name="na" defaultValue={str(i?.not_applicable_reason)}/></label><label>Cost delta <input name="cost" type="number" step="0.01" defaultValue={str(i?.cost_delta)}/></label><label>Currency <input name="currency" maxLength={3} defaultValue={str(i?.currency_code)}/></label><label>Schedule impact (days) <input name="days" type="number" step={1} defaultValue={str(i?.schedule_impact_days)}/></label></fieldset>
+ {draft&&canAssess&&!record.contract_variation_id&&version===record.workflow_version_id&&<button type="submit" className="secondary-button" disabled={busy}>Save assessment</button>}</form>;})}
+ <h4>Contract variation</h4>{record.contract_variation_id?<><p>{variation?str(variation.variation_reference)+" · "+str(variation.amount_delta)+" "+str(variation.currency_code)+" · "+str(variation.status):"Linked variation exists; details not visible."}</p>{draft&&<p>Impact editing is locked in this interface after variation creation because linked variation terms are immutable. Review the assessment before creating a variation.</p>}</>:<><p>For non-zero financial impacts, save a contract and complete all required assessments before creating a linked draft variation. The assigned PM decision applies the approved variation.</p>{draft&&canManage&&record.contract_id&&requiredComplete&&version===record.workflow_version_id&&<button type="button" className="secondary-button" disabled={busy} onClick={()=>void createVariation()}>Create linked draft variation</button>}</>}
  <h4>Workflow history</h4>{history.map((h,i)=><p key={i}>{str(h.created_at)} · {str(h.event_code)} · {str(h.event_reason)}</p>)}{!history.length&&<p>No visible workflow events.</p>}
  {!loading&&opts.length>0&&<form onSubmit={transition} style={{display:"grid",gap:10,maxWidth:640}}><label>Action <select required value={action} onChange={e=>setAction(e.target.value)}><option value="">Select action</option>{opts.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
  {action==="submit"&&(!requiredComplete||!record.assigned_to)&&<p>Assign the responsible PM and complete every required impact assessment before submission.</p>}
