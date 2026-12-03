@@ -3,7 +3,7 @@ export type ReportSection={id:string;title:string;note:string;headers:string[];r
 export type ExecutiveReport={title:string;period:string;source:string;createdAt:string;sections:ReportSection[]};
 function save(blob:Blob,name:string){const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 export async function buildWorkbook(report:ExecutiveReport):Promise<Blob>{
- const {Workbook}=await import("exceljs");const wb=new Workbook();
+ const library=await import("exceljs");const Workbook=library.Workbook??(library as unknown as {default:typeof library}).default.Workbook;const wb=new Workbook();
  wb.creator="Executive PPM Platform";wb.created=new Date(report.createdAt);
  const metadata=wb.addWorksheet("Report information");metadata.columns=[{width:24},{width:100}];metadata.addRows([["Executive management report",report.title],["Reporting period",report.period],["Source",report.source],["Retrieved at",report.createdAt],["Scope","Visible records only; no inferred Green or cross-currency totals."]]);
  metadata.getColumn(2).alignment={wrapText:true,vertical:"top"};
