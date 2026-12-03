@@ -17,7 +17,7 @@ export async function exportPdf(report:ExecutiveReport){
  // Rasterized pages use the browser's Unicode font shaping, not untrusted HTML.
  if(report.sections.reduce((sum,s)=>sum+s.rows.length,0)>2000)throw Error("PDF supports at most 2,000 report rows. Use Excel for the full report.");
  const {jsPDF}=await import("jspdf");const doc=new jsPDF({orientation:"landscape",unit:"mm",format:"a4",compress:true});
- const canvas=document.createElement("canvas");canvas.width=1684;canvas.height=1190;const ctx=canvas.getContext("2d");if(!ctx)throw Error("PDF rendering unavailable.");
+ const canvas=document.createElement("canvas");canvas.width=1684;canvas.height=1190;const context=canvas.getContext("2d");if(!context)throw Error("PDF rendering unavailable.");const ctx:CanvasRenderingContext2D=context;
  const W=canvas.width,H=canvas.height,M=62,LINE=25;let y=0,page=0;
  function flush(){if(++page>250)throw Error("PDF page limit exceeded; use Excel instead.");ctx.fillStyle="#65758c";ctx.font="18px Arial, sans-serif";ctx.fillText("Authorized records only | Page "+page,M,H-32);if(page>1)doc.addPage();doc.addImage(canvas.toDataURL("image/jpeg",0.92),"JPEG",0,0,297,210);}
  function textLines(text:string,x:number,top:number,max:number,font:string,color:string){ctx.font=font;ctx.fillStyle=color;const lines=wrap(ctx,text,max);for(let i=0;i<lines.length;i++)ctx.fillText(lines[i],x,top+i*LINE);return lines.length*LINE;}
