@@ -12,6 +12,7 @@ import ExecutiveFinancialGrants from "./executive-financial-grants";
 import ExecutivePhases from "./executive-phases";
 import ReportingConfiguration from "./reporting-configuration";
 import PortfolioRegisters from "./portfolio-registers";
+import ReportingSnapshots from "./reporting-snapshots";
 
 export type DashboardData = {
   profileName: string | null;
@@ -86,21 +87,21 @@ export default function DashboardShell({ email, data }: { email: string; data: D
           <div className="heading-meta"><span className="live-label"><i /> LIVE WORKSPACE</span><span className="as-of">Reporting snapshot <strong>{snapshotDate ?? "Not yet generated"}</strong></span></div>
         </div>
         {!data.hasPlatformAccess && <section className="setup-alert"><strong>Account access setup is incomplete.</strong><span>Your sign-in is valid, but no active PMO role/profile is assigned. A platform administrator must provision your user profile and role before project data becomes available. This is an access-control requirement, not a dashboard data issue.</span></section>}
-        {active === "Executive Overview" ? <Overview data={data} /> : active === "Projects Register" ? <ProjectsRegister data={data} /> : active === "Notification Centre" ? <NotificationCentre projects={data.projects}/> : active === "Master Schedule" ? <PortfolioTimeline key="master" mode="master" projects={data.projects}/> : active === "Payments & Risk Timeline" ? <PortfolioTimeline key="payment-risk" mode="payment-risk" projects={data.projects}/> : active === "Configuration" ? <ReportingConfiguration projects={data.projects} roles={data.activeRoles}/> : active === "Administration" ? <ExecutiveFinancialGrants projects={data.projects} admin={data.activeRoles.includes("platform_admin")&&!data.profilePending}/> : (active==="Portfolio"||active==="Change Requests"||active==="Deliverables"||active==="Milestones") ? <PortfolioRegisters key={active} mode={active} data={data}/> : <SectionPlaceholder title={active} />}
+        {active === "Executive Overview" ? <Overview data={data} onReports={()=>setActive("Reports & Snapshots")}/> : active === "Projects Register" ? <ProjectsRegister data={data} /> : active === "Notification Centre" ? <NotificationCentre projects={data.projects}/> : active === "Master Schedule" ? <PortfolioTimeline key="master" mode="master" projects={data.projects}/> : active === "Payments & Risk Timeline" ? <PortfolioTimeline key="payment-risk" mode="payment-risk" projects={data.projects}/> : active === "Configuration" ? <ReportingConfiguration projects={data.projects} roles={data.activeRoles}/> : active === "Administration" ? <ExecutiveFinancialGrants projects={data.projects} admin={data.activeRoles.includes("platform_admin")&&!data.profilePending}/> : (active==="Portfolio"||active==="Change Requests"||active==="Deliverables"||active==="Milestones") ? <PortfolioRegisters key={active} mode={active} data={data}/> : active === "Reports & Snapshots" ? <ReportingSnapshots projects={data.projects} admin={data.activeRoles.includes("platform_admin")&&!data.profilePending}/> : <SectionPlaceholder title={active} />}
         <footer className="page-footer"><span>EXECUTIVE PPM PLATFORM</span><span>Data visibility is governed by assigned role and project access.</span></footer>
       </div>
     </main>
   </div>;
 }
 
-function Overview({ data }: { data: DashboardData }) {
+function Overview({ data,onReports }: { data: DashboardData;onReports:()=>void }) {
   return <ExecutiveLayout admin={data.activeRoles.includes("platform_admin")&&!data.profilePending} widgets={{
     portfolio_summary:<>
       <section className="reporting-strip">
         <div><span className="strip-label">REPORTING PERIOD</span><strong>Current portfolio</strong><small>Weekly executive review</small></div>
         <div><span className="strip-label">SNAPSHOT STATUS</span><strong className="status-muted">{data.latestSnapshot?.snapshot_status ?? "Not generated"}</strong><small>{data.latestSnapshot ? "Latest visible portfolio snapshot" : "No historical reporting cycle is available yet"}</small></div>
         <div><span className="strip-label">PORTFOLIO COVERAGE</span><strong>{data.counts.projects===null?"Unavailable":data.counts.projects+" visible projects"}</strong><small>{data.projectsError?"Project register query needs attention":"Role-filtered live data"}</small></div>
-        <div className="strip-action"><button className="secondary-button" disabled title="Reporting workflow connection pending">View snapshots <span>↗</span></button></div>
+        <div className="strip-action"><button className="secondary-button" onClick={onReports}>View snapshots <span>↗</span></button></div>
       </section>
       <div className="section-heading"><div><span className="section-kicker">01 / PERFORMANCE AT A GLANCE</span><h2>Portfolio indicators</h2></div><span className="section-context">Live data · Role-filtered</span></div>
       <section className="metric-grid">
