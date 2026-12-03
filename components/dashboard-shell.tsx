@@ -16,6 +16,7 @@ import PortfolioRegisters from "./portfolio-registers";
 import ReportingSnapshots from "./reporting-snapshots";
 import NotificationRules from "./notification-rules";
 import WorkflowConfiguration from "./workflow-configuration";
+import ExecutivePresentation from "./executive-presentation";
 
 export type DashboardData = {
   profileName: string | null;
@@ -59,9 +60,11 @@ function MetricCard({ label, value, note }: { label: string; value: number | nul
 
 export default function DashboardShell({ email, data }: { email: string; data: DashboardData }) {
   const [active, setActive] = useState("Executive Overview");
+  const [present,setPresent]=useState(false);
   const initials = useMemo(() => email.slice(0, 1).toUpperCase(), [email]);
   const snapshotDate = data.latestSnapshot ? new Date(data.latestSnapshot.generated_at).toLocaleDateString() : null;
 
+  if(present&&data.hasPlatformAccess)return <ExecutivePresentation projects={data.projects} onExit={()=>setPresent(false)}/>;
   return <div className="app-frame">
     <aside className="sidebar">
       <div className="sidebar-brand"><div className="brand-mark small">P</div><div><strong>PMO<span> / </span>COMMAND</strong><small>EXECUTIVE PORTFOLIO</small></div></div>
@@ -79,7 +82,7 @@ export default function DashboardShell({ email, data }: { email: string; data: D
     <main className="main-area">
       <header className="topbar">
         <div className="breadcrumbs"><span>PMO Workspace</span><b>/</b><strong>{active}</strong></div>
-        <div className="topbar-actions"><button className="icon-button" aria-label="Search" title="Search">⌕</button><button className="icon-button notification-button" aria-label="Notifications" title="Notifications" onClick={()=>setActive("Notification Centre")}>♧</button>
+        <div className="topbar-actions">{data.hasPlatformAccess&&<button type="button" className="secondary-button" onClick={()=>setPresent(true)}>Presentation Mode</button>}<button className="icon-button" aria-label="Search" title="Search">⌕</button><button className="icon-button notification-button" aria-label="Notifications" title="Notifications" onClick={()=>setActive("Notification Centre")}>♧</button>
           <div className="profile-chip"><span className="avatar">{initials}</span><span className="profile-email">{data.profileName ?? email}</span></div>
           <form action="/auth/signout" method="post"><button className="signout-button" type="submit">Sign out</button></form>
         </div>
