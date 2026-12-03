@@ -24,6 +24,8 @@ jobs:
         run: npm install
       - name: Type check
         run: npm run typecheck
+      - name: Executive report export tests
+        run: node --experimental-strip-types --test tests/executive-report-export.test.mjs
 
   build:
     name: Production build
