@@ -1,12 +1,12 @@
 "use client";
 import {useEffect,useState,type ReactNode} from "react";
 import {createClient} from "@/lib/supabase/client";
-const names={portfolio_summary:"Portfolio summary and indicators",project_health:"Management attention",project_phase:"Project phases and movements",project_register:"Projects register",data_quality:"Data quality and reporting notes"} as const;
+const names={portfolio_summary:"Portfolio summary and indicators",project_health:"Management attention",project_phase:"Project phases and movements",project_register:"Projects register",data_quality:"Data quality and reporting notes",financial_performance:"Financial performance"} as const;
 type Widget=keyof typeof names;type Width="full"|"half";
 const all=Object.keys(names) as Widget[];
 type Config={widget_order:Widget[];visible_widgets:Widget[];widget_widths?:Partial<Record<Widget,Width>>};
 type Layout={id:string;layout_name:string;version_no:number;layout_config:unknown};
-const defaultConfig:Config={widget_order:all,visible_widgets:all,widget_widths:{portfolio_summary:"full",project_health:"half",project_phase:"half",project_register:"full",data_quality:"full"}};
+const defaultConfig:Config={widget_order:all,visible_widgets:all.filter(id=>id!=="financial_performance"),widget_widths:{portfolio_summary:"full",project_health:"half",project_phase:"half",project_register:"full",data_quality:"full",financial_performance:"full"}};
 function parse(value:unknown):Config|null{
  if(!value||typeof value!=="object")return null;
  const c=value as Record<string,unknown>,order=c.widget_order,visible=c.visible_widgets,widths=c.widget_widths;
