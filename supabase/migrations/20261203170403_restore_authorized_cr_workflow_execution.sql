@@ -1,0 +1,2 @@
+grant execute on function private.submit_project_change_request(uuid,text),private.decide_project_change_request(uuid,text,text),private.update_project_change_request_implementation(uuid,uuid,date,text,text),private.verify_project_change_request(uuid,text),private.close_project_change_request(uuid,text) to authenticated;
+revoke execute on function public.submit_project_change_request(uuid,text),public.decide_project_change_request(uuid,text,text) from public,anon;
