@@ -31,8 +31,9 @@ const groups=[["Delivery",["Schedule & Activities","Milestones","Deliverables","
 type Row=Record<string,unknown>;
 const PAGE=25;
 
-export default function ProjectDetails({projectId}:{projectId:string}){
- const [tab,setTab]=useState("Schedule & Activities");
+export default function ProjectDetails({projectId,initialTab,initialRecordId}:{projectId:string;initialTab?:string;initialRecordId?:string}){
+ const [tab,setTab]=useState(initialTab&&modules[initialTab]?initialTab:"Schedule & Activities");
+ const [focus,setFocus]=useState(initialRecordId??"");
  const [phase,setPhase]=useState("Loading…");
  const [refresh,setRefresh]=useState(0);
  useEffect(()=>{
@@ -53,14 +54,15 @@ export default function ProjectDetails({projectId}:{projectId:string}){
  return <div style={{marginTop:24}}>
    <p><strong>Current project phase:</strong> {phase}</p>
    <div style={{display:"grid",gap:12,margin:"16px 0"}}>
-    {groups.map(([group,items])=><div key={group}><strong>{group}</strong><div role="group" aria-label={group} style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:6}}>{items.map(item=><button type="button" key={item} className="secondary-button" aria-pressed={tab===item} style={{fontWeight:tab===item?700:400,borderColor:tab===item?"#0d9488":undefined}} onClick={()=>setTab(item)}>{item}</button>)}</div></div>)}
+    {groups.map(([group,items])=><div key={group}><strong>{group}</strong><div role="group" aria-label={group} style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:6}}>{items.map(item=><button type="button" key={item} className="secondary-button" aria-pressed={tab===item} style={{fontWeight:tab===item?700:400,borderColor:tab===item?"#0d9488":undefined}} onClick={()=>{setTab(item);setFocus("");}}>{item}</button>)}</div></div>)}
    </div>
    <h2>{tab}</h2><p>Operational records · actions and visibility controlled by your assigned permissions.</p>
    {tab==="Payments"&&<PaymentWorkflow key={projectId+":"+refresh} projectId={projectId} onChanged={()=>setRefresh(r=>r+1)}/>}
-   {modules[tab].map(source=><Records key={projectId+":"+source.title+":"+refresh} projectId={projectId} source={source} onChanged={()=>setRefresh(r=>r+1)}/>)}
+   {focus&&<p>Selected record from portfolio register. <button type="button" className="secondary-button" onClick={()=>setFocus("")}>Show all records</button></p>}
+   {modules[tab].map((source,index)=><Records key={projectId+":"+source.title+":"+refresh+":"+(index===0?focus:"")} projectId={projectId} source={source} focusId={index===0?focus:undefined} onChanged={()=>setRefresh(r=>r+1)}/>)}
  </div>;
 }
-function Records({projectId,source,onChanged}:{projectId:string;source:Source;onChanged:()=>void}){
+function Records({projectId,source,focusId,onChanged}:{projectId:string;source:Source;focusId?:string;onChanged:()=>void}){
  const [page,setPage]=useState(0);
  const [rows,setRows]=useState<Row[]>([]);
  const [total,setTotal]=useState<number|null>(null);
@@ -115,7 +117,9 @@ function Records({projectId,source,onChanged}:{projectId:string;source:Source;on
            const r=await supabase.from("project_risks").select(source.columns.map(c=>c[0]).join(",")).eq("project_id",projectId).is("resolved_date",null).not("risk_score","is",null).order("risk_score",{ascending:false,nullsFirst:false}).order("id",{ascending:true}).limit(5);
            if(!live)return;if(r.error){setState("error");return;}setRows((r.data??[]) as unknown as Row[]);setTotal(r.data?.length??0);setState("ready");return;
          }
-         const r=await supabase.from(source.table!).select([...new Set([...source.columns.map(c=>c[0]),...(kind?["id","updated_at"]:[]),...(governanceEditable?["id","updated_at",...governanceFields(source.table!)]:[]),...(source.table==="project_invoices"?["id","updated_at","submission_date","subtotal_amount","tax_amount","retention_amount","description"]:source.table==="project_cash_transactions"?["id","payer_payee","bank_reference","notes"]:[]),...(isRisk?["id","updated_at","description","category","cause","consequence","response_strategy","contingency_plan","owner_user_id","identified_date"]:[]),...(isCR?["id","description","justification","requested_by","assigned_to","workflow_version_id","implementation_owner_id","contract_id","contract_variation_id"]:[]),...(workflow==="rebaseline"?["id","requested_by"]:workflow==="deliverable"?["id","status","owner_user_id","reviewer_user_id"]:[])])].join(","),{count:"exact"}).eq("project_id",projectId).order(source.order??"id",{ascending:true}).order(source.table==="project_invoice_balances"?"invoice_id":"id",{ascending:true}).range(page*PAGE,(page+1)*PAGE-1);
+         let query=supabase.from(source.table!).select([...new Set([...source.columns.map(c=>c[0]),...(kind?["id","updated_at"]:[]),...(governanceEditable?["id","updated_at",...governanceFields(source.table!)]:[]),...(source.table==="project_invoices"?["id","updated_at","submission_date","subtotal_amount","tax_amount","retention_amount","description"]:source.table==="project_cash_transactions"?["id","payer_payee","bank_reference","notes"]:[]),...(isRisk?["id","updated_at","description","category","cause","consequence","response_strategy","contingency_plan","owner_user_id","identified_date"]:[]),...(isCR?["id","description","justification","requested_by","assigned_to","workflow_version_id","implementation_owner_id","contract_id","contract_variation_id"]:[]),...(workflow==="rebaseline"?["id","requested_by"]:workflow==="deliverable"?["id","status","owner_user_id","reviewer_user_id"]:[])])].join(","),{count:"exact"}).eq("project_id",projectId);
+         if(focusId)query=query.eq("id",focusId);
+         const r=await query.order(source.order??"id",{ascending:true}).order(source.table==="project_invoice_balances"?"invoice_id":"id",{ascending:true}).range(page*PAGE,(page+1)*PAGE-1);
          if(!live)return;
          if(r.error){setState("error");return;}
          setRows((r.data??[]) as unknown as Row[]);setTotal(r.count);
@@ -124,7 +128,7 @@ function Records({projectId,source,onChanged}:{projectId:string;source:Source;on
      }catch{if(live)setState("error");}
    }
    void load();return ()=>{live=false;};
- },[projectId,source,page,revision,kind,workflow,isCR,isRisk,governanceEditable]);
+ },[projectId,source,page,revision,kind,workflow,isCR,isRisk,governanceEditable,focusId]);
  return <section style={{margin:"20px 0"}}>
    <div className="panel-heading"><h3>{source.title}</h3>{governance&&canManage&&!governanceEditor&&<button type="button" className="secondary-button" onClick={()=>setGovernanceEditor({})}>Register record</button>}{commercial&&canManage&&!commercialOpen&&<button type="button" className="secondary-button" onClick={()=>{setCommercialRecord(undefined);setCommercialOpen(true);}}>Register record</button>}{isRisk&&canManage&&!riskEditor&&<button type="button" className="secondary-button" onClick={()=>setRiskEditor({})}>Add risk</button>}{isCR&&canManage&&!crEditor&&<button type="button" className="secondary-button" onClick={()=>setCREditor({})}>Add change request</button>}{kind&&canManage&&!editor&&<button type="button" className="secondary-button" onClick={()=>{setNotice("");setEditor({mode:"create"});}}>Add {kind}</button>}<button type="button" className="secondary-button" onClick={()=>setRevision(r=>r+1)}>Refresh</button></div>
    {notice&&<p role="status">{notice}</p>}
