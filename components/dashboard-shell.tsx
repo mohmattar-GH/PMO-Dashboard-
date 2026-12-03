@@ -7,6 +7,7 @@ import ExecutiveRiskAttention from "./executive-risk-attention";
 import NotificationCentre from "./notification-centre";
 import PortfolioTimeline from "./portfolio-timeline";
 import ExecutiveLayout from "./executive-layout";
+import ExecutiveFinancialPerformance from "./executive-financial-performance";
 import ExecutivePhases from "./executive-phases";
 import ReportingConfiguration from "./reporting-configuration";
 
@@ -111,6 +112,7 @@ function Overview({ data }: { data: DashboardData }) {
     project_health:<section className="panel attention-panel"><div className="panel-heading"><div><span className="section-kicker">MANAGEMENT ATTENTION</span><h2>Items requiring attention</h2></div></div><ExecutiveRiskAttention projects={data.projects}/><p><small>Unread notifications: {data.counts.unreadNotifications??"Unavailable"}. Open Notification Centre to review assigned items.</small></p><div className="panel-footnote">No items does not imply that project health is Green.</div></section>,
     project_phase:<ExecutivePhases projects={data.projects} projectCount={data.counts.projects}/>,
     project_register:<section className="panel"><div className="panel-heading"><div><span className="section-kicker">DELIVERY CONFIDENCE</span><h2>Projects register</h2></div></div><div className="empty-table"><div className="empty-table-head"><span>PROJECT</span><span>CODE</span><span>STATUS</span><span>TARGET END</span></div>{data.projects.length?data.projects.slice(0,8).map(project=><div className="project-table-row" key={project.id}><strong>{project.name}</strong><span>{project.project_code}</span><span>{project.lifecycle_status}</span><span>{project.target_end_date??"Not set"}</span></div>):<div className="empty-table-body"><strong>{data.projectsError?"Project data is unavailable":"No project records are visible"}</strong><span>Missing data is not classified as Green.</span></div>}</div><div className="panel-footnote">Project visibility is restricted by project membership and global role.</div></section>,
+    financial_performance:<ExecutiveFinancialPerformance projects={data.projects}/>,
     data_quality:<section className="governance-note"><span className="governance-icon">i</span><p><strong>Reporting integrity.</strong> KPI and health calculations must use approved configuration versions. Empty or incomplete source data is not treated as a positive status.</p></section>
   }}/>;
 }
