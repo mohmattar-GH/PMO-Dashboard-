@@ -188,18 +188,30 @@ try{
  const pdfDownload=page.waitForEvent("download",{timeout:30000});
  await pdfRow.getByRole("button",{name:"Download",exact:true}).click();
  assert.deepEqual(await readFile(await (await pdfDownload).path()),pdfFixture,"PDF roundtrip bytes");
- const pattern="**/storage/v1/object/project-documents/**";
- await page.route(pattern,route=>route.request().method()==="POST"?route.abort("failed"):route.continue());
+ const pattern=u=>u.origin===url&&u.pathname.startsWith("/storage/v1/object/project-documents/")&&u.pathname.endsWith("/interrupted.txt");
+ let interruptedRequests=0;
+ await page.route(pattern,async route=>{
+   if(route.request().method()==="POST"){interruptedRequests++;await route.abort("failed");}
+   else await route.continue();
+ });
  try{
    await page.getByLabel("New version").setInputFiles({name:"interrupted.txt",mimeType:"text/plain",buffer:Buffer.from("Synthetic interrupted upload")});
    await page.getByRole("button",{name:"Upload new version",exact:true}).click();
-   await page.getByText(/A pending version may remain/).waitFor({timeout:30000});
+   await page.getByRole("alert").filter({hasText:/A pending version may remain/}).waitFor({timeout:30000});
+   assert.ok(interruptedRequests>0,"expected actual interrupted Storage POST");
  }finally{await page.unroute(pattern);}
  const interrupted=page.locator("article").filter({hasText:"v3 · interrupted.txt"});
  await interrupted.getByRole("button",{name:"Retry finalization",exact:true}).waitFor();
+ await page.getByRole("alert").filter({hasText:/A pending version may remain/}).waitFor();
+ const reservation=ok(await admin.api.from("project_document_versions").select("id,status,storage_path").eq("document_id",doc.id).eq("version_number",3).single(),"interrupted reservation");
+ assert.equal(reservation.status,"pending");
+ assert.ok((await admin.api.storage.from("project-documents").download(reservation.storage_path)).error,"pending object not downloadable");
+
  assert.equal(await interrupted.getByRole("button",{name:"Download",exact:true}).count(),0);
  await interrupted.getByRole("button",{name:"Retry finalization",exact:true}).click();
- await page.getByRole("alert").filter({hasText:/object|upload|storage/i}).waitFor({timeout:30000});
+ await page.getByRole("alert").filter({hasText:/Uploaded document object must exist before finalization/i}).waitFor({timeout:30000});
+ assert.equal(ok(await admin.api.from("project_document_versions").select("status").eq("id",reservation.id).single(),"rejected finalization").status,"pending");
+
  await interrupted.getByRole("button",{name:"Record failure",exact:true}).click();
  await page.getByLabel("Failure reason").fill("Disposable interrupted upload test");
  await page.getByRole("button",{name:"Confirm failed version",exact:true}).click();
