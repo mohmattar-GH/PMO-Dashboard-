@@ -1,5 +1,5 @@
 # UAT checklist | Executive PPM 0.1.0-rc.1
-**Status: READ-ONLY CONFIGURATION PRECHECK EXECUTED / OWNER UAT NOT SIGNED OFF** | Candidate tested code: `6d6bbf6c7beff0c2c2840aa67c332a3cd2b65df4`
+**Status: EXTENDED TECHNICAL REGRESSION PASSED / OWNER UAT NOT SIGNED OFF** | Candidate tested code: `6d6bbf6c7beff0c2c2840aa67c332a3cd2b65df4`
 
 Use isolated acceptance data and designated test roles (admin, PM A, PM B, finance, team lead, executive viewer, project viewer, unrelated user). Create independent projects A and B and a synthetic USD contract (1,000), milestone, deliverable, invoice (100), receipt (80) and private documents. Never run fixture scripts against the dedicated PMO database. Do not use real confidential material or passwords in evidence. If no isolated environment is available, perform only read-only administrator sign-in and configuration checks on the dedicated project until an acceptance environment is arranged.
 
@@ -80,22 +80,30 @@ Verified completed run [47534458266](https://github.com/mohmattar-GH/PMO-Dashboa
 
 | Cases | Extended coverage | Technical evidence |
 |---|---|---|
-| U02–U05 | Governed onboarding, self-escalation denial, project ownership, two-project isolation; existing browser deactivation | New onboarding/isolation assertions submitted; earlier deactivation passed |
-| U06, U26 | Publish seeded lifecycle, initial assignment, valid transition, skip/reason denial, immutable published lifecycle and CR definitions | New assertions submitted |
-| U07–U09 | Milestone/activity dates, independent rebaseline and history, two deliverable submissions, changes required and formal PM acceptance | New assertions submitted |
-| U10–U13 | Eight impact assessments, missing N/A reason, matching variation, atomic schedule/financial application, stale baseline rollback, self-approval denial, withdrawal/replacement, rejection, implementation/verification/closure | New assertions submitted |
-| U14 | Existing isolated sequential review, SLA, delegation revoke/expiry checks; new parallel approval and PM non-delegation tests | Prior sequential/SLA suite passed; parallel assertions submitted |
+| U02–U05 | Governed onboarding, self-escalation denial, project ownership, two-project isolation; existing browser deactivation | Extended API assertions and earlier deactivation passed |
+| U06, U26 | Publish seeded lifecycle, initial assignment, valid transition, skip/reason denial, immutable published lifecycle and CR definitions | Extended API assertions passed |
+| U07–U09 | Milestone/activity dates, independent rebaseline and history, two deliverable submissions, changes required and formal PM acceptance | Extended API assertions passed |
+| U10–U13 | Eight impact assessments, missing N/A reason, matching variation, atomic schedule/financial application, stale baseline rollback, self-approval denial, withdrawal/replacement, rejection, implementation/verification/closure | Extended API assertions passed |
+| U14 | Existing isolated sequential review, SLA, delegation revoke/expiry checks; new parallel approval and PM non-delegation tests | Prior sequential/SLA suite passed; parallel assertions passed |
 | U15–U16 | Invoice 100, confirmed cash 80, allocation 40, outstanding 60, unallocated 40, cross-currency rejection, guarded reversal and retained correction history | **Passed**, run 47534458266 |
-| U17 | Executive project-scoped visibility and revocation; per-currency values | New assertions submitted; prior viewer denial passed |
-| U18 | Risk score remains null without approved scoring; license dates and restricted renewal amount | New assertions submitted |
-| U19–U20 | Weekly draft/submission/return/review; independent management decision, closure and locked outcome | New assertions submitted |
+| U17 | Executive project-scoped visibility and revocation; per-currency values | Extended API assertions passed; prior viewer denial passed |
+| U18 | Risk score remains null without approved scoring; license dates and restricted renewal amount | Extended API assertions passed |
+| U19–U20 | Weekly draft/submission/return/review; independent management decision, closure and locked outcome | Extended API assertions passed |
 | U21 | Actual browser text file upload/download and byte comparison, outsider access, classified metadata and overwrite denial | Prior suite passed; PDF upload and incomplete upload cases remain |
-| U22–U23 | Project-specific CR notification, recipient acknowledgement, duplicate denial, source-aligned timeline/portfolio data | New assertions submitted |
+| U22–U23 | Project-specific CR notification, recipient acknowledgement, duplicate denial, source-aligned timeline/portfolio data | Extended API assertions passed |
 | U24 | Closure lineage, post-cutoff data isolation and immutable finalized snapshots | Prior isolated DB regression passed; historical UI workflow remains pending |
 | U25 | Live presentation mode and actual Excel/PDF download | Prior browser regression passed; historical presentation/fullscreen and complete owner usability review remain |
 | U27 | Published six count KPIs and eight CR dimensions | Live configuration precheck passed; owner UI verification pending |
-| U28 | Integrated CI, environment isolation, no test service key in frontend process | Prior CI passed; latest expanded CI and backup/recovery confirmation pending |
+| U28 | Integrated CI, environment isolation, no test service key in frontend process | Expanded CI passed; backup/recovery confirmation pending |
 
-Extended authenticated API regression commits: `5c120fc5ebce5277ad22094cbc941a9b77537b12`, `8ebef4d2bfc77f657d965fe57e4b38bfe15aab01`, `f22893d7e26c3bd5085c566c665658a1e5b9e983`. Syntax checks passed. New tests are **not** marked passed until the corresponding CI logs confirm each marker. The tests use the existing CI trigger on main; they do not deploy the application. Browser-level coverage for the additional business actions is not yet complete.
+Extended authenticated API regression commits: `5c120fc5ebce5277ad22094cbc941a9b77537b12`, `8ebef4d2bfc77f657d965fe57e4b38bfe15aab01`, `f22893d7e26c3bd5085c566c665658a1e5b9e983`. Syntax checks passed. The expanded tests passed in run 47535544837; see verified results below. The tests use the existing CI trigger on main; they do not deploy the application. Browser-level coverage for the additional business actions is not yet complete.
 
 Remaining operator gates: actual confirmed administrator sign-in on a private acceptance host, business UAT including UI/UX checks not covered by automated evidence, backup/recovery evidence (latest backup, restore rehearsal in a separate environment, recovery owner and objectives), explicit disposition of candidate limitations and final release approval. No passwords or service credentials requested. Production publishing is user-controlled.
+
+## Verified results and remaining browser regression — 5 December 2026
+
+[Integrated CI 47535544837](https://github.com/mohmattar-GH/PMO-Dashboard-/actions/runs/47535544837), test revision `f22893d7e26c3bd5085c566c665658a1e5b9e983`, completed at 15:22:27 UTC with both jobs successful. Verified log markers: CR impact/application/stale-baseline/closure; delivery/rebaseline/acceptance; weekly reporting/decisions; onboarding/cross-project isolation; lifecycle transitions; executive financial scope/revocation; risk/license/portfolio read models; notification recipient/acknowledgement; parallel review/PM final decision. Existing commercial browser, Auth/Storage, export, snapshot and deactivation markers also passed. This supersedes earlier pending technical results; the owner UAT result column remains independent.
+
+Added historical presentation, historical export, section navigation/fullscreen (or supported fallback), generated PDF roundtrip and interrupted upload/failure recording tests at `cf6a3c144515142a5e438356c54474a9b42d8e4d`. Syntax validation passed; [isolated run 47536724171](https://github.com/mohmattar-GH/PMO-Dashboard-/actions/runs/47536724171) in progress at inspection. Do not sign off new assertions before logs are verified. U24 actual Edge Function/browser close-build-finalize remains separate. No user credentials or remote test data used.
+
+Operations evidence and explicit decision fields: [Final acceptance and recovery runbook](FINAL_ACCEPTANCE_AND_RECOVERY_RC1.md).
