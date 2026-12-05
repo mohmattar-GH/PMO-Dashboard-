@@ -375,4 +375,28 @@ try{
  const acknowledged=ok(await pm.api.from("ppm_user_notifications").update({is_read:true,acknowledged_at:new Date().toISOString()}).eq("id",notice.id).select("is_read,acknowledged_at").single(),"recipient acknowledges");
  assert.equal(acknowledged.is_read,true);assert.ok(acknowledged.acknowledged_at);
  console.log("UAT_NOTIFICATION_RECIPIENT_AND_ACKNOWLEDGEMENT_PASSED");
+
+ // U14 complementary parallel review test; sequential, expiry/revoke and SLA
+ // scenarios are also exercised by the existing isolated SQL regression.
+ const finance=await account("UAT finance");
+ ok(await manage(admin.api,"grant_project_role",{user_id:finance.id,project_id:project,role_code:"finance"}),"grant independent finance reviewer");
+ const parallel=ok(await admin.api.rpc("create_ppm_workflow_draft",{p_template_id:null,p_module_code:"change_request",p_template_name:"Disposable parallel review",p_project_id:project,p_stages:[{stage_code:"parallel_review",stage_name:"Parallel review",sequence_no:1,required_role_codes:["finance","project_manager"],approval_mode:"parallel",sla_hours:24},{stage_code:"approved",stage_name:"Approved",sequence_no:2,is_terminal:true,decision_outcome:"approved"}],p_transitions:[{from_stage:"parallel_review",to_stage:"approved",action_code:"approve",action_label:"Approve",allowed_role_codes:["finance","project_manager"],requires_comment:true,prevents_self_approval:true}],p_dimensions:[{dimension_code:"scope",dimension_label:"Scope",sequence_no:1,is_required:true}]}),"create parallel configuration");
+ const parallelVersion=parallel.workflow_version_id;
+ ok(await admin.api.from("ppm_workflow_template_versions").update({execution_mode:"staged_review"}).eq("id",parallelVersion).select("id").single(),"enable staged review");
+ ok(await admin.api.rpc("publish_ppm_workflow_version",{p_workflow_version_id:parallelVersion}),"publish parallel workflow");
+ const staged=ok(await admin.api.from("project_change_requests").insert({project_id:project,cr_reference:"UAT-CR-PARALLEL",title:"Parallel approval CR",description:"Disposable parallel review",justification:"Disposable parallel justification",requested_by:admin.id,assigned_to:pm.id,workflow_version_id:parallelVersion}).select("id").single(),"create parallel CR");
+ ok(await admin.api.from("project_change_request_impacts").insert({project_id:project,change_request_id:staged.id,impact_dimension:"scope",assessment_status:"assessed",impact_summary:why}).select("id").single(),"assess parallel CR");
+ ok(await submit(admin,staged.id),"submit parallel CR");
+ const slots=ok(await admin.api.from("project_change_request_approvals").select("id,approver_role_code,activated_at,due_at").eq("change_request_id",staged.id),"parallel approval slots");
+ assert.equal(slots.length,2);assert.ok(slots.every(s=>s.activated_at&&s.due_at));
+ const pmSlot=slots.find(s=>s.approver_role_code==="project_manager"),financeSlot=slots.find(s=>s.approver_role_code==="finance");
+ await denied(decide(pm,staged.id,"accept"),"early final acceptance denied",/configured review approvals/i);
+ await denied(admin.api.rpc("manage_cr_review_delegation",{p_approval_id:pmSlot.id,p_action:"grant",p_from_user:pm.id,p_to_user:finance.id,p_expires_at:new Date(Date.now()+3600000).toISOString(),p_reason:why}),"PM review delegation denied",/cannot be delegated/i);
+ const reviewSlot=(actor,slot)=>actor.api.rpc("review_cr_stage_approval",{p_approval_id:slot.id,p_decision:"approved",p_reason:why});
+ await denied(reviewSlot(admin,financeSlot),"requester review denied");
+ ok(await reviewSlot(finance,financeSlot),"independent finance review");
+ await denied(decide(pm,staged.id,"accept"),"one pending slot blocks acceptance");
+ ok(await reviewSlot(pm,pmSlot),"PM review slot");ok(await decide(pm,staged.id,"accept"),"PM final acceptance after parallel reviews");
+ assert.equal((await one(admin.api,"project_change_requests","status",staged.id)).status,"accepted");
+ console.log("UAT_PARALLEL_REVIEW_AND_PM_FINAL_DECISION_PASSED");
 }
