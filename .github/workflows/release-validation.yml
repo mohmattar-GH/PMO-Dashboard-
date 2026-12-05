@@ -26,12 +26,8 @@ jobs:
           node-version: 22
       - name: Resolve or verify lockfile
         run: |
-          if test -f package-lock.json; then
-            npm ci --ignore-scripts
-          else
-            npm install --package-lock-only --ignore-scripts
-            node -e 'const fs=require("node:fs"),s=fs.readFileSync("package-lock.json","utf8"); for(let i=0;i<s.length;i+=1500) console.log("PPM_LOCK_CHUNK:"+JSON.stringify(s.slice(i,i+1500)));console.log("PPM_LOCK_END:"+s.length)'
-          fi
+          test -f package-lock.json
+          npm ci --ignore-scripts
       - name: Audit production dependency tree
         run: npm audit --omit=dev --audit-level=high
       - name: Upload lockfile for review
@@ -50,11 +46,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v1
         with:
-          version: 2.81.3
+          version: 3.5.0
       - name: Initialize disposable local environment
         run: |
           supabase init
-          supabase start
+          supabase start --debug
       - name: Replay and test local database only
         run: |
           export PGURL='postgresql://postgres:postgres@127.0.0.1:54322/postgres'
