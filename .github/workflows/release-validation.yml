@@ -63,6 +63,7 @@ jobs:
       - name: Replay and test local database only
         run: |
           export PGURL='postgresql://postgres:postgres@127.0.0.1:54322/postgres'
+          psql "$PGURL" -v ON_ERROR_STOP=1 -f supabase/tests/release_security_catalog.sql
           psql "$PGURL" -v ON_ERROR_STOP=1 -f supabase/tests/reporting_closure_rollback.sql
           psql "$PGURL" -v ON_ERROR_STOP=1 -f supabase/tests/cr_staged_review_sla_regression.sql
           psql "$PGURL" -v ON_ERROR_STOP=1 -v disposable_local=true -f supabase/tests/local_snapshot_multitransaction.psql
@@ -81,7 +82,7 @@ jobs:
           eval "$(node -e 'const s=require(process.argv[1]);const u=s.API_URL;if(u!=="http://127.0.0.1:54321")throw Error("Non-loopback URL");const a=s.PUBLISHABLE_KEY||s.ANON_KEY,k=s.SERVICE_ROLE_KEY||s.SECRET_KEY;if(!a||!k)throw Error("Missing local keys");for(const [n,v] of Object.entries({NEXT_PUBLIC_SUPABASE_URL:u,NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:a,PPM_LOCAL_SERVICE_KEY:k})){if(!/^[A-Za-z0-9_.:/-]+$/.test(v))throw Error("Invalid local config");console.log("export "+n+"="+v)}' "$RUNNER_TEMP/ppm-local-status.json")"
           export PPM_DISPOSABLE_LOCAL=1
           export PPM_PLAYWRIGHT_MODULE="$RUNNER_TEMP/ppm-playwright/node_modules/playwright/index.mjs"
-          npm run build
+          env -u PPM_LOCAL_SERVICE_KEY npm run build
           # Do not pass the test service-role key to the frontend server.
           env -u PPM_LOCAL_SERVICE_KEY npm run start -- --hostname 127.0.0.1 > "$RUNNER_TEMP/ppm-next.log" 2>&1 &
           server=$!
