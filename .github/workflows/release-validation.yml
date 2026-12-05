@@ -50,6 +50,19 @@ jobs:
       - name: Initialize disposable local environment
         run: |
           supabase init
+          # Repository name ends with a hyphen; use a valid local container DNS label.
+          sed -i 's/^project_id = .*/project_id = "executive-ppm-ci"/' supabase/config.toml
+          grep '^project_id = "executive-ppm-ci"
+      - name: Replay and test local database only
+        run: |
+          export PGURL='postgresql://postgres:postgres@127.0.0.1:54322/postgres'
+          psql "$PGURL" -v ON_ERROR_STOP=1 -f supabase/tests/reporting_closure_rollback.sql
+          psql "$PGURL" -v ON_ERROR_STOP=1 -f supabase/tests/cr_staged_review_sla_regression.sql
+          psql "$PGURL" -v ON_ERROR_STOP=1 -v disposable_local=true -f supabase/tests/local_snapshot_multitransaction.psql
+      - name: Stop disposable environment
+        if: always()
+        run: supabase stop --no-backup
+ supabase/config.toml
           supabase start --debug
       - name: Replay and test local database only
         run: |
