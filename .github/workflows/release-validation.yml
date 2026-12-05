@@ -1,0 +1,66 @@
+name: Release validation (isolated)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/migrations/**'
+      - 'supabase/tests/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/release-validation.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependencies:
+    name: Dependency lock and audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Resolve or verify lockfile
+        run: |
+          if test -f package-lock.json; then
+            npm ci --ignore-scripts
+          else
+            npm install --package-lock-only --ignore-scripts
+            node -e 'const fs=require("node:fs"),s=fs.readFileSync("package-lock.json","utf8"); for(let i=0;i<s.length;i+=1500) console.log("PPM_LOCK_CHUNK:"+JSON.stringify(s.slice(i,i+1500)));console.log("PPM_LOCK_END:"+s.length)'
+          fi
+      - name: Audit production dependency tree
+        run: npm audit --omit=dev --audit-level=high
+      - name: Upload lockfile for review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resolved-package-lock
+          path: package-lock.json
+          if-no-files-found: error
+
+  database:
+    name: Clean database replay and snapshot regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.81.3
+      - name: Initialize disposable local environment
+        run: |
+          supabase init
+          supabase start
+      - name: Replay and test local database only
+        run: |
+          export PGURL='postgresql://postgres:postgres@127.0.0.1:54322/postgres'
+          psql "$PGURL" -v ON_ERROR_STOP=1 -f supabase/tests/reporting_closure_rollback.sql
+          psql "$PGURL" -v ON_ERROR_STOP=1 -f supabase/tests/cr_staged_review_sla_regression.sql
+          psql "$PGURL" -v ON_ERROR_STOP=1 -v disposable_local=true -f supabase/tests/local_snapshot_multitransaction.psql
+      - name: Stop disposable environment
+        if: always()
+        run: supabase stop --no-backup
