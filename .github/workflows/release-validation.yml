@@ -6,6 +6,9 @@ on:
     paths:
       - 'supabase/migrations/**'
       - 'supabase/tests/**'
+      - 'tests/local-browser-release.mjs'
+      - 'app/**'
+      - 'components/**'
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/release-validation.yml'
@@ -41,7 +44,7 @@ jobs:
   database:
     name: Clean database replay and snapshot regression
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v1
@@ -63,6 +66,32 @@ jobs:
           psql "$PGURL" -v ON_ERROR_STOP=1 -f supabase/tests/reporting_closure_rollback.sql
           psql "$PGURL" -v ON_ERROR_STOP=1 -f supabase/tests/cr_staged_review_sla_regression.sql
           psql "$PGURL" -v ON_ERROR_STOP=1 -v disposable_local=true -f supabase/tests/local_snapshot_multitransaction.psql
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install pinned browser test runner
+        run: |
+          npm ci
+          npm install --prefix "$RUNNER_TEMP/ppm-playwright" --no-save --package-lock=false playwright@1.56.1
+          "$RUNNER_TEMP/ppm-playwright/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Browser, Auth and private Storage regression (loopback only)
+        run: |
+          set -euo pipefail
+          supabase status -o json > "$RUNNER_TEMP/ppm-local-status.json"
+          eval "$(node -e 'const s=require(process.argv[1]);const u=s.API_URL;if(u!=="http://127.0.0.1:54321")throw Error("Non-loopback URL");const a=s.PUBLISHABLE_KEY||s.ANON_KEY,k=s.SERVICE_ROLE_KEY||s.SECRET_KEY;if(!a||!k)throw Error("Missing local keys");for(const [n,v] of Object.entries({NEXT_PUBLIC_SUPABASE_URL:u,NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:a,PPM_LOCAL_SERVICE_KEY:k})){if(!/^[A-Za-z0-9_.:/-]+$/.test(v))throw Error("Invalid local config");console.log("export "+n+"="+v)}' "$RUNNER_TEMP/ppm-local-status.json")"
+          export PPM_DISPOSABLE_LOCAL=1
+          export PPM_PLAYWRIGHT_MODULE="$RUNNER_TEMP/ppm-playwright/node_modules/playwright/index.mjs"
+          npm run build
+          # Do not pass the test service-role key to the frontend server.
+          env -u PPM_LOCAL_SERVICE_KEY npm run start -- --hostname 127.0.0.1 > "$RUNNER_TEMP/ppm-next.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; rm -f "$RUNNER_TEMP/ppm-local-status.json"' EXIT
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3000/login >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:3000/login >/dev/null
+          node tests/local-browser-release.mjs
       - name: Stop disposable environment
         if: always()
         run: supabase stop --no-backup
