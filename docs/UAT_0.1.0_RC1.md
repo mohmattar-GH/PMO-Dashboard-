@@ -8,7 +8,7 @@ Record **Pass / Fail / Blocked / N/A** plus evidence and tester for every case. 
 | ID | Priority | Role / test | Expected result | UAT result |
 |---|---|---|---|---|
 | U01 | P0 | Admin signs in; sign out; open restricted page unauthenticated | Correct account/profile, authenticated navigation; login required after sign-out | Pending |
-| U02 | P0 | Admin invites/assigns roles via governed directory; attempt self escalation | Only authorized roles assigned; self-escalation denied; reasons logged | Pending |
+| U02 | P0 | Admin confirms an account created in Supabase Auth, onboards/assigns roles via governed directory; attempt self escalation | Only authorized roles assigned; self-escalation denied; reasons logged | Pending |
 | U03 | P0 | PM A / outsider try project B records and direct API | No unauthorized rows or mutations | Pending |
 | U04 | P0 | Deactivate viewer while session exists | Access immediately denied; revoked roles not automatically restored | Pending |
 | U05 | P1 | Admin creates project A with PM and optional lead | Unique reference, ownership and membership recorded | Pending |
