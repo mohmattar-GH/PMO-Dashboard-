@@ -2,15 +2,37 @@ export type ReportCell=string|number|null;
 export type ReportSection={id:string;title:string;note:string;headers:string[];rows:ReportCell[][]};
 export type ExecutiveReport={title:string;period:string;source:string;createdAt:string;sections:ReportSection[]};
 function save(blob:Blob,name:string){const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+const NS="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+const REL="http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const PKGREL="http://schemas.openxmlformats.org/package/2006/relationships";
+const declaration='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+function xml(v:string){return v.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g,"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&apos;");}
+function col(n:number){let result="";for(;n>0;n=Math.floor((n-1)/26))result=String.fromCharCode(65+(n-1)%26)+result;return result;}
+function cell(value:ReportCell,r:number,c:number,style=0){const ref=col(c)+r;if(typeof value==="number"&&Number.isFinite(value))return '<c r="'+ref+'" s="'+style+'"><v>'+value+'</v></c>';const str=value===null?"Not reported / visible":String(value);return '<c r="'+ref+'" s="'+style+'" t="inlineStr"><is><t xml:space="preserve">'+xml(str)+'</t></is></c>';}
+function row(values:ReportCell[],n:number,style=0,height?:number){return '<row r="'+n+'"'+(height?' ht="'+height+'" customHeight="1"':'')+'>'+values.map((v,i)=>cell(v,n,i+1,style)).join("")+'</row>';}
+const styles=declaration+'<styleSheet xmlns="'+NS+'"><fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="16"/><color rgb="FF101D33"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF172844"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="2" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
 export async function buildWorkbook(report:ExecutiveReport):Promise<Blob>{
- const library=await import("exceljs");const Workbook=library.Workbook??(library as unknown as {default:typeof library}).default.Workbook;const wb=new Workbook();
- wb.creator="Executive PPM Platform";wb.created=new Date(report.createdAt);
- const metadata=wb.addWorksheet("Report information");metadata.columns=[{width:24},{width:100}];metadata.addRows([["Executive management report",report.title],["Reporting period",report.period],["Source",report.source],["Retrieved at",report.createdAt],["Scope","Visible records only; no inferred Green or cross-currency totals."]]);
- metadata.getColumn(2).alignment={wrapText:true,vertical:"top"};
- for(const s of report.sections){const ws=wb.addWorksheet(s.id.slice(0,31));ws.columns=s.headers.map(h=>({width:Math.min(48,Math.max(18,h.length+5))}));ws.addRow([s.title]);ws.mergeCells(1,1,1,s.headers.length);ws.getRow(1).font={bold:true,size:16,color:{argb:"FF101D33"}};ws.addRow([s.note]);ws.mergeCells(2,1,2,s.headers.length);ws.getRow(2).alignment={wrapText:true,vertical:"top"};ws.getRow(2).height=42;const head=ws.addRow(s.headers);head.font={bold:true,color:{argb:"FFFFFFFF"}};head.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF172844"}};head.alignment={wrapText:true,vertical:"middle"};head.height=32;
- for(const row of s.rows){const r=ws.addRow(row.map(v=>v===null?"Not reported / visible":typeof v==="number"&&Number.isFinite(v)?v:String(v)));r.alignment={wrapText:true,vertical:"top"};}
- ws.views=[{state:"frozen",ySplit:3}];if(s.rows.length)ws.autoFilter={from:{row:3,column:1},to:{row:3+s.rows.length,column:s.headers.length}};}
- const buffer=await wb.xlsx.writeBuffer();const bytes=new Uint8Array(buffer);return new Blob([bytes],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+ const {default:JSZip}=await import("jszip");const zip=new JSZip();
+ const names=["Report information"],sheets:string[]=[];
+ const base=(body:string)=>declaration+'<worksheet xmlns="'+NS+'">'+body+'</worksheet>';
+ const widths=(w:number[])=>'<cols>'+w.map((v,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+v+'" customWidth="1"/>').join("")+'</cols>';
+ const metadata:ReportCell[][]=[["Executive management report",report.title],["Reporting period",report.period],["Source",report.source],["Retrieved at",report.createdAt],["Scope","Visible records only; no inferred Green or cross-currency totals."]];
+ sheets.push(base(widths([24,100])+'<sheetData>'+metadata.map((r,i)=>row(r,i+1)).join("")+'</sheetData>'));
+ for(const s of report.sections){
+  if(!s.headers.length||s.headers.length>16384||s.rows.length>1048573||s.rows.some(r=>r.length!==s.headers.length))throw Error("Invalid worksheet dimensions");
+  let name=s.id.replace(/[\[\]:*?/\\]/g,"_").replace(/^'+|'+$/g,"").slice(0,31)||"Report";const original=name;for(let n=2;names.some(x=>x.toLowerCase()===name.toLowerCase());n++)name=original.slice(0,31-String(n).length-1)+"_"+n;
+  names.push(name);const end=col(s.headers.length),last=3+s.rows.length;
+  const rows=row([s.title],1,1)+row([s.note],2,0,42)+row(s.headers,3,2,32)+s.rows.map((r,i)=>row(r,i+4)).join("");
+  const views='<sheetViews><sheetView workbookViewId="0"><pane ySplit="3" topLeftCell="A4" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A4" sqref="A4"/></sheetView></sheetViews>';
+  sheets.push(base(views+widths(s.headers.map(h=>Math.min(48,Math.max(18,h.length+5))))+'<sheetData>'+rows+'</sheetData>'+(s.rows.length?'<autoFilter ref="A3:'+end+last+'"/>':'')+(s.headers.length>1?'<mergeCells count="2"><mergeCell ref="A1:'+end+'1"/><mergeCell ref="A2:'+end+'2"/></mergeCells>':'')));
+ }
+ const rel=(id:string,type:string,target:string)=>'<Relationship Id="'+id+'" Type="'+REL+'/'+type+'" Target="'+target+'"/>';
+ zip.file("[Content_Types].xml",declaration+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'+sheets.map((_,i)=>'<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join("")+'</Types>');
+ zip.file("_rels/.rels",declaration+'<Relationships xmlns="'+PKGREL+'">'+rel("rId1","officeDocument","xl/workbook.xml")+'</Relationships>');
+ zip.file("xl/workbook.xml",declaration+'<workbook xmlns="'+NS+'" xmlns:r="'+REL+'"><sheets>'+names.map((n,i)=>'<sheet name="'+xml(n)+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>').join("")+'</sheets></workbook>');
+ zip.file("xl/_rels/workbook.xml.rels",declaration+'<Relationships xmlns="'+PKGREL+'">'+sheets.map((_,i)=>rel("rId"+(i+1),"worksheet","worksheets/sheet"+(i+1)+".xml")).join("")+rel("rId"+(sheets.length+1),"styles","styles.xml")+'</Relationships>');
+ zip.file("xl/styles.xml",styles);sheets.forEach((s,i)=>zip.file("xl/worksheets/sheet"+(i+1)+".xml",s));
+ const buffer=await zip.generateAsync({type:"arraybuffer",compression:"DEFLATE"});return new Blob([buffer],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
 }
 export async function exportWorkbook(report:ExecutiveReport){save(await buildWorkbook(report),"ppm-executive-report.xlsx");}
 function wrap(ctx:CanvasRenderingContext2D,text:string,max:number){const lines:string[]=[];for(const paragraph of text.split(/\r?\n/)){let line="";for(const word of paragraph.split(/\s+/)){const next=line?line+" "+word:word;if(ctx.measureText(next).width<=max){line=next;continue;}if(line){lines.push(line);line="";}for(const char of Array.from(word)){if(line&&ctx.measureText(line+char).width>max){lines.push(line);line="";}line+=char;}}lines.push(line);}return lines.length?lines:[""];}

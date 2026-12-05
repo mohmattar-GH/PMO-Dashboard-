@@ -25,7 +25,13 @@ jobs:
       - name: Type check
         run: npm run typecheck
       - name: Executive report export tests
-        run: node --experimental-strip-types --test tests/executive-report-export.test.mjs
+        run: |
+          PPM_XLSX_FIXTURE="$RUNNER_TEMP/ppm-export.xlsx" node --experimental-strip-types --test tests/executive-report-export.test.mjs
+      - name: Independent XLSX reader validation
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ppm-xlsx-venv"
+          "$RUNNER_TEMP/ppm-xlsx-venv/bin/pip" install openpyxl==3.1.5
+          "$RUNNER_TEMP/ppm-xlsx-venv/bin/python" -c 'import openpyxl,sys; w=openpyxl.load_workbook(sys.argv[1]); s=w["portfolio_summary"]; assert len(w.sheetnames)==2; assert s["A4"].value=="=1+1" and s["A4"].data_type=="s"; assert s["A5"].value=="مشروع تجريبي"; assert s["B5"].value==7 and s["B6"].value==0; assert s.freeze_panes=="A4" and s.auto_filter.ref=="A3:B6"; print("INDEPENDENT_XLSX_READER_PASSED")' "$RUNNER_TEMP/ppm-export.xlsx"
 
   build:
     name: Production build

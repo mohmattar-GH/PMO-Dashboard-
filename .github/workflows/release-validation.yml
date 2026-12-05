@@ -32,7 +32,7 @@ jobs:
           test -f package-lock.json
           npm ci --ignore-scripts
       - name: Audit production dependency tree
-        run: npm audit --omit=dev --audit-level=high
+        run: npm audit --omit=dev --audit-level=moderate
       - name: Upload lockfile for review
         if: always()
         uses: actions/upload-artifact@v4
