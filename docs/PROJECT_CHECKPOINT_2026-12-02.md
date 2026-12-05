@@ -229,3 +229,9 @@ Complete commercial and CR correction/approval/configuration boundaries, then go
 - Both cron jobs (weekly-portfolio-snapshot-processor and ppm-scheduled-notifications) active at 15-minute cadence; latest three recorded executions each succeeded at 13:30, 13:45 and 14:00 UTC on 5 December. No business delivery or real snapshot generation inferred from scheduler success.
 - Security advisor: one intentional private formula-template RLS INFO and one owner-deferred leaked-password WARN; no other findings returned. No security setting changed.
 - Operational preflight passed for these checks only. Actual administrator sign-in, 28-case owner UAT, backup/recovery and hosting confirmation, limitation disposition and final release approval remain open. No production deployment, synthetic remote fixtures, or Staff Time & Performance changes.
+
+
+## UAT read-only configuration precheck — 5 December 2026
+- Verified one confirmed active platform administrator, seven published lifecycle phases and seven transition rules, six active unweighted count KPIs, six unweighted reporting dimensions with not_reported missing-data behavior, no published reporting rule parameters, and eight required CR impact dimensions in impact_only mode. Zero projects, reporting cycles and enabled notification rules. Read-only evidence, no database changes.
+- Updated UAT checklist in commit `1850fb4743ffca7764b6c393318a9eb335e6a6f0` with U27 configuration evidence, U28 CI evidence, partial coverage mapping, and operator handoff. Frontend CI for prior checkpoint `2111328` passed (47529241179).
+- No complete owner UAT case signed off. Actual administrator sign-in, separate acceptance environment and business testing, backup/recovery and hosting verification, limitations disposition and release approval remain open. No credentials collected, fixtures added to dedicated database, production deployment or Staff Time changes.
