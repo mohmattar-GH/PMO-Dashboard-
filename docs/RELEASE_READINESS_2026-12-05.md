@@ -79,3 +79,5 @@ Release readiness is a gate, not a percentage. No production deployment is autho
 - Leaked-password protection remains disabled (Supabase Pro and above feature). Project owner can enable it under Auth → Sign In / Providers → Email if supported, then re-run security advisor. No subscription change or Auth setting changed. Seven moderate ExcelJS transitive dependency advisories remain; high/critical audit gate passed. Explicit disposition required before release.
 - Remaining gates: completed browser/Storage regression, real administrator sign-in on user-controlled test/published environment, browser UAT across the commercial, governance and approval actions, accept or close remaining functional and dependency gaps, security hardening, user release approval. No production deployment.
 
+
+**Browser runner correction:** 47527472076 passed database/snapshot tests but failed Chromium installation on Ubuntu 26.04. Pinned the local browser regression job to Ubuntu 24.04. Latest corrected run: [47527682414](https://github.com/mohmattar-GH/PMO-Dashboard-/actions/runs/47527682414). Browser/Auth/Storage results still pending; do not authorize release until verified.
