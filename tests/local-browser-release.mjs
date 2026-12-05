@@ -54,7 +54,7 @@ try{
  await signIn(page,admin);
  await nav(page,"Administration");
  await page.getByRole("heading",{name:"User and role administration"}).waitFor();
- await page.getByText("Browser Viewer",{exact:true}).waitFor();
+ await page.getByText("Browser Viewer",{exact:true}).first().waitFor();
  await nav(page,"Configuration");
  await page.getByRole("heading",{name:"Configuration",level:1}).waitFor();
  await nav(page,"Reports & Snapshots");
