@@ -70,3 +70,32 @@ Existing integrated CI provides partial evidence for U01, U03, U04, U21, U24, U2
 2. For business UAT use a separate disposable environment and synthetic role-specific accounts. Execute U01–U28 with expected vs actual evidence, particularly commercial U10–U17 and reporting U24. Do not mark P0 cases passed based solely on these prechecks.
 3. Verify the intended backup mechanism, latest successful backup, recovery owner, restore procedure and agreed recovery objectives. Test restore only into a separate environment; no reset/restore of dedicated PMO project. Backup status and recovery ownership not available from the current inspection.
 4. Record actual UAT results and explicitly disposition release limitations. Owner approves and publishes only after mandatory gates are met.
+
+
+## Extended technical UAT execution — 5 December 2026
+
+**Owner UAT remains unsigned.** Automated regression evidence is separate from actual product-owner acceptance. All new test fixtures are restricted to the disposable loopback CI environment; no changes to the dedicated PMO database.
+
+Verified completed run [47534458266](https://github.com/mohmattar-GH/PMO-Dashboard-/actions/runs/47534458266), test revision `523ef60e8e4ae8a1d1695d7f50501b079f5382c6`: both jobs succeeded. Log markers confirm snapshot replay, real Auth/API isolation, financial reconciliation/corrections, admin exports and document transfer, and stale-JWT deactivation. U15/U16 automated commercial workflow evidence passed (browser actions with administrator authorization plus authenticated API assertions); U17 viewer restriction partially covered. This is not an independent finance-role business sign-off.
+
+| Cases | Extended coverage | Technical evidence |
+|---|---|---|
+| U02–U05 | Governed onboarding, self-escalation denial, project ownership, two-project isolation; existing browser deactivation | New onboarding/isolation assertions submitted; earlier deactivation passed |
+| U06, U26 | Publish seeded lifecycle, initial assignment, valid transition, skip/reason denial, immutable published lifecycle and CR definitions | New assertions submitted |
+| U07–U09 | Milestone/activity dates, independent rebaseline and history, two deliverable submissions, changes required and formal PM acceptance | New assertions submitted |
+| U10–U13 | Eight impact assessments, missing N/A reason, matching variation, atomic schedule/financial application, stale baseline rollback, self-approval denial, withdrawal/replacement, rejection, implementation/verification/closure | New assertions submitted |
+| U14 | Existing isolated sequential review, SLA, delegation revoke/expiry checks; new parallel approval and PM non-delegation tests | Prior sequential/SLA suite passed; parallel assertions submitted |
+| U15–U16 | Invoice 100, confirmed cash 80, allocation 40, outstanding 60, unallocated 40, cross-currency rejection, guarded reversal and retained correction history | **Passed**, run 47534458266 |
+| U17 | Executive project-scoped visibility and revocation; per-currency values | New assertions submitted; prior viewer denial passed |
+| U18 | Risk score remains null without approved scoring; license dates and restricted renewal amount | New assertions submitted |
+| U19–U20 | Weekly draft/submission/return/review; independent management decision, closure and locked outcome | New assertions submitted |
+| U21 | Actual browser text file upload/download and byte comparison, outsider access, classified metadata and overwrite denial | Prior suite passed; PDF upload and incomplete upload cases remain |
+| U22–U23 | Project-specific CR notification, recipient acknowledgement, duplicate denial, source-aligned timeline/portfolio data | New assertions submitted |
+| U24 | Closure lineage, post-cutoff data isolation and immutable finalized snapshots | Prior isolated DB regression passed; historical UI workflow remains pending |
+| U25 | Live presentation mode and actual Excel/PDF download | Prior browser regression passed; historical presentation/fullscreen and complete owner usability review remain |
+| U27 | Published six count KPIs and eight CR dimensions | Live configuration precheck passed; owner UI verification pending |
+| U28 | Integrated CI, environment isolation, no test service key in frontend process | Prior CI passed; latest expanded CI and backup/recovery confirmation pending |
+
+Extended authenticated API regression commits: `5c120fc5ebce5277ad22094cbc941a9b77537b12`, `8ebef4d2bfc77f657d965fe57e4b38bfe15aab01`, `f22893d7e26c3bd5085c566c665658a1e5b9e983`. Syntax checks passed. New tests are **not** marked passed until the corresponding CI logs confirm each marker. The tests use the existing CI trigger on main; they do not deploy the application. Browser-level coverage for the additional business actions is not yet complete.
+
+Remaining operator gates: actual confirmed administrator sign-in on a private acceptance host, business UAT including UI/UX checks not covered by automated evidence, backup/recovery evidence (latest backup, restore rehearsal in a separate environment, recovery owner and objectives), explicit disposition of candidate limitations and final release approval. No passwords or service credentials requested. Production publishing is user-controlled.
