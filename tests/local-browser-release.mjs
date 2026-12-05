@@ -297,4 +297,82 @@ try{
  const finalDecision=await one(admin.api,"project_management_decisions","status,decision_text,decided_by",decision.id);
  assert.equal(finalDecision.status,"closed");assert.equal(finalDecision.decision_text,"Approved synthetic decision");assert.equal(finalDecision.decided_by,admin.id);
  console.log("UAT_WEEKLY_REPORTING_AND_MANAGEMENT_DECISIONS_PASSED");
+
+ // U02/U03/U05: independent account onboarding and cross-project isolation.
+ const newEmail="ppm-uat-"+randomUUID()+"@example.com",newPassword=randomBytes(24).toString("hex")+"!Aa9";
+ const {user:newUser}=ok(await svc.auth.admin.createUser({email:newEmail,password:newPassword,email_confirm:true}),"create disposable Auth-only account");
+ const newApi=createClient(url,key,opts);ok(await newApi.auth.signInWithPassword({email:newEmail,password:newPassword}),"new account sign-in");
+ const manage=(api,p_action,p_payload)=>api.rpc("manage_ppm_access",{p_action,p_payload,p_reason:why});
+ await denied(manage(newApi,"onboard_profile",{user_id:newUser.id,display_name:"Unauthorized profile"}),"self-onboarding denied");
+ ok(await manage(admin.api,"onboard_profile",{user_id:newUser.id,display_name:"UAT PM B",job_title:"Project Manager"}),"governed profile onboarding");
+ await denied(manage(newApi,"grant_global_role",{user_id:newUser.id,role_code:"platform_admin"}),"self-escalation denied");
+ const projectB=ok(await admin.api.rpc("create_project_register_entry",{p_project_code:"UAT-PROJECT-B",p_name:"Second disposable project",p_client_id:null,p_portfolio_id:null,p_project_manager_id:newUser.id,p_team_lead_id:null,p_start_date:null,p_target_end_date:null,p_timezone:"UTC",p_currency_code:"USD"}),"create independent project B");
+ assert.equal((await one(newApi,"projects","project_manager_id",projectB)).project_manager_id,newUser.id);
+ assert.equal(ok(await pm.api.from("projects").select("id").eq("id",projectB),"PM A project B scope").length,0);
+ assert.equal(ok(await newApi.from("projects").select("id").eq("id",project),"PM B project A scope").length,0);
+ assert.equal(ok(await newApi.from("project_change_requests").select("id").eq("project_id",project),"PM B CR isolation").length,0);
+ await denied(newApi.from("project_milestones").update({name:"Unauthorized edit"}).eq("id",milestone.id).select("id"),"cross-project mutation denied");
+ console.log("UAT_ONBOARDING_AND_CROSS_PROJECT_ISOLATION_PASSED");
+
+ // U06/U26: publish the seeded lifecycle in disposable CI; prohibit skipped phases.
+ const lifecycle=ok(await admin.api.from("project_lifecycle_template_versions").select("id").eq("status","draft").is("project_id",null).single(),"seeded lifecycle draft");
+ const phases=ok(await admin.api.from("project_lifecycle_phases").select("id,phase_code").eq("version_id",lifecycle.id).order("display_order"),"lifecycle phases");
+ assert.deepEqual(phases.map(p=>p.phase_code),["DISCOVERY","INITIATION","PLANNING","EXECUTION","TESTING","GO_LIVE","CLOSURE"]);
+ const now=new Date().toISOString();
+ ok(await admin.api.from("project_lifecycle_template_versions").update({status:"published",published_at:now,published_by:admin.id,effective_from:now}).eq("id",lifecycle.id).select("id").single(),"publish lifecycle");
+ const assign=(actor,phase)=>actor.rpc("assign_project_lifecycle",{p_project_id:project,p_version_id:lifecycle.id,p_initial_phase_id:phase,p_assignment_reason:why});
+ await denied(assign(pm.api,phases[0].id),"PM cannot assign lifecycle");
+ await denied(assign(admin.api,phases[2].id),"invalid initial phase");
+ ok(await assign(admin.api,phases[0].id),"assign Discovery");
+ const move=(actor,phase,reason)=>actor.rpc("transition_project_phase",{p_project_id:project,p_to_phase_id:phase,p_reason:reason});
+ await denied(move(pm.api,phases[2].id,why),"skipped phase denied");
+ await denied(move(pm.api,phases[1].id,""),"blank transition reason denied");
+ ok(await move(pm.api,phases[1].id,why),"transition to Initiation");
+ const phase=ok(await pm.api.from("project_current_phase").select("phase_code").eq("project_id",project).single(),"current phase");
+ assert.equal(phase.phase_code,"INITIATION");
+ const phaseHistory=ok(await pm.api.from("project_phase_history").select("phase_id,exited_at").eq("project_id",project).order("entered_at"),"phase history");
+ assert.equal(phaseHistory.length,2);assert.equal(phaseHistory[0].phase_id,phases[0].id);assert.ok(phaseHistory[0].exited_at);assert.equal(phaseHistory[1].phase_id,phases[1].id);
+ await denied(admin.api.from("project_lifecycle_phases").update({phase_name:"Tampered"}).eq("id",phases[0].id).select("id"),"published lifecycle immutable");
+ console.log("UAT_LIFECYCLE_TRANSITIONS_PASSED");
+
+ // U17: executive access must be explicit, scoped, and revocable.
+ const exec=await account("UAT executive","executive_viewer");
+ async function indicators(){return ok(await exec.api.from("project_executive_financial_indicators").select("currency_code,revised_contract_value").eq("project_id",project),"executive indicators");}
+ assert.equal((await indicators()).length,0,"executive default finance denied");
+ const grant=ok(await admin.api.from("executive_financial_access_grants").insert({user_id:exec.id,project_id:project,reason:why,granted_by:admin.id}).select("id").single(),"grant scoped finance visibility");
+ const visible=await indicators();assert.equal(Number(visible.find(v=>v.currency_code.trim()==="USD")?.revised_contract_value),1150);
+ assert.equal(visible.find(v=>v.currency_code.trim()==="EUR")?.revised_contract_value,null,"no cross currency value");
+ ok(await admin.api.from("executive_financial_access_grants").update({revoked_at:new Date().toISOString(),revoked_by:admin.id,revocation_reason:why}).eq("id",grant.id).select("id").single(),"revoke executive finance");
+ assert.equal((await indicators()).length,0,"revocation effective without session refresh");
+ console.log("UAT_EXECUTIVE_FINANCIAL_SCOPE_AND_REVOCATION_PASSED");
+
+ // U18/U23: missing risk scoring remains unknown; timeline dates retain provenance.
+ const risk=ok(await pm.api.from("project_risks").insert({project_id:project,risk_reference:"UAT-R1",title:"Disposable risk",description:"Risk description",probability_level:3,impact_level:4,review_date:"2027-01-20"}).select("id,risk_score").single(),"register risk");
+ assert.equal(risk.risk_score,null,"no approved risk scoring");
+ const license=ok(await pm.api.from("project_licenses").insert({project_id:project,license_reference:"UAT-L1",license_name:"Disposable license",expiry_date:"2027-06-30"}).select("id,expiry_date").single(),"register license");
+ assert.equal(license.expiry_date,"2027-06-30");
+ const privateLicense=await exec.api.from("project_licenses").select("renewal_cost").eq("id",license.id);
+ assert.ok(privateLicense.error||privateLicense.data?.every(r=>r.renewal_cost==null),"license renewal amounts restricted");
+ const timeline=ok(await pm.api.from("project_master_schedule_timeline").select("date_basis,event_end_date").eq("project_id",project).eq("source_record_id",milestone.id),"milestone timeline");
+ assert.equal(timeline.find(r=>r.date_basis==="baseline")?.event_end_date,"2027-01-31");
+ assert.equal(timeline.find(r=>r.date_basis==="approved_revised")?.event_end_date,"2027-02-15");
+ assert.equal(timeline.find(r=>r.date_basis==="forecast")?.event_end_date,"2027-02-02");
+ const comparison=ok(await pm.api.from("ppm_portfolio_comparison").select("id,phase_code,accepted_deliverable_count").eq("id",project).single(),"portfolio comparison");
+ assert.equal(comparison.phase_code,"INITIATION");assert.equal(Number(comparison.accepted_deliverable_count),1);
+ assert.equal(ok(await newApi.from("ppm_portfolio_comparison").select("id").eq("id",project),"portfolio project scope").length,0);
+ console.log("UAT_RISK_LICENSE_AND_PORTFOLIO_READ_MODELS_PASSED");
+
+ // U22: configure one project-specific event rule; only its recipient may acknowledge.
+ const rule=ok(await admin.api.from("ppm_notification_rules").insert({project_id:project,rule_code:"UAT-CR-SUBMIT",rule_name:"Disposable CR submission alert",module_code:"change_request",event_code:"cr_submitted",is_enabled:true,recipient_rules:{include_target_users:true,exclude_actor:true},requires_acknowledgement:true,created_by:admin.id}).select("id").single(),"enable disposable notification rule");
+ const notificationCR=await draft(admin,"UAT-CR-NOTIFY",false);await assess(admin,notificationCR);
+ ok(await submit(admin,notificationCR),"trigger CR submission notification");
+ const notifications=ok(await pm.api.from("ppm_user_notifications").select("id,is_read,requires_acknowledgement,acknowledged_at").eq("rule_id",rule.id).eq("source_record_id",notificationCR),"PM notification");
+ assert.equal(notifications.length,1);const notice=notifications[0];assert.equal(notice.is_read,false);assert.equal(notice.requires_acknowledgement,true);
+ await denied(submit(admin,notificationCR),"repeat CR submission denied");
+ assert.equal(ok(await pm.api.from("ppm_user_notifications").select("id").eq("source_record_id",notificationCR).eq("rule_id",rule.id),"notification deduplication").length,1);
+ assert.equal(ok(await newApi.from("ppm_user_notifications").select("id").eq("id",notice.id),"notification recipient scope").length,0);
+ await denied(newApi.from("ppm_user_notifications").update({is_read:true}).eq("id",notice.id).select("id"),"foreign acknowledgement denied");
+ const acknowledged=ok(await pm.api.from("ppm_user_notifications").update({is_read:true,acknowledged_at:new Date().toISOString()}).eq("id",notice.id).select("is_read,acknowledged_at").single(),"recipient acknowledges");
+ assert.equal(acknowledged.is_read,true);assert.ok(acknowledged.acknowledged_at);
+ console.log("UAT_NOTIFICATION_RECIPIENT_AND_ACKNOWLEDGEMENT_PASSED");
 }
