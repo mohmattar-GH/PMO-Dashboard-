@@ -241,3 +241,9 @@ Complete commercial and CR correction/approval/configuration boundaries, then go
 - Extended the existing disposable loopback Chromium regression in `tests/local-browser-release.mjs` for U15/U16 and partial U17. Tests cover invoice approval, receipt confirmation, allocation of USD 40 against USD 100 invoice / USD 80 receipt, balance reconciliation, cross-currency denial, viewer restriction, blocked corrections with active allocations, reversal and retained audit metadata, and exclusion of corrected items from totals.
 - Test changes committed at `2b1bf3345b8e20a51dbfa873265c8cb851251b82` and selector refinement `7e70f7459f5c769d448d3007a3e62109606e616b`. JavaScript syntax check passed. Isolated CI run [47533168419](https://github.com/mohmattar-GH/PMO-Dashboard-/actions/runs/47533168419) status at inspection: in_progress. Do not mark the new scenarios passed until actual CI evidence is available. Owner UAT remains separate.
 - No application changes, database mutations, production deployment or Staff Time & Performance changes.
+
+
+## Commercial browser test locator correction — 5 December 2026
+- Prior isolated run 47533168419 failed at the exact Action label locator before financial actions executed; dependency audit, database snapshot regression and real Auth/API scope passed. Wrapped select labels can incorporate option text, making exact text matching unreliable.
+- Corrected all six financial form label selectors to target the actual controls within the matching label and existing financial panel. JavaScript syntax validation passed; correction committed at `523ef60e8e4ae8a1d1695d7f50501b079f5382c6`. New isolated run [47534458266](https://github.com/mohmattar-GH/PMO-Dashboard-/actions/runs/47534458266) status: in_progress.
+- Financial behavior and owner UAT remain unverified until the relevant tests complete successfully. No application, database or production changes.
