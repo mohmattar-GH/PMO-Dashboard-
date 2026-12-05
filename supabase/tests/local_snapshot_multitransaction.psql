@@ -1,0 +1,93 @@
+\set ON_ERROR_STOP on
+-- DISPOSABLE LOCAL DATABASE ONLY. This suite intentionally commits synthetic fixtures.
+-- The CI runner must connect solely to its ephemeral loopback Supabase database.
+\if :{?disposable_local}
+\else
+\echo 'Missing explicit disposable_local flag; refusing to run.'
+\quit 1
+\endif
+do $$begin
+ if exists(select 1 from auth.users) or exists(select 1 from public.projects) or exists(select 1 from public.reporting_configuration_versions) or exists(select 1 from public.reporting_cycles) then raise exception 'Test requires a fresh isolated database';end if;
+end$$;
+
+-- Prevent local scheduled processors racing synthetic fixture transactions.
+select cron.unschedule(jobid) from cron.job where jobname in ('weekly-portfolio-snapshot-processor','ppm-scheduled-notifications');
+
+begin;
+select set_config('app.test_admin',gen_random_uuid()::text,false),set_config('app.test_pm',gen_random_uuid()::text,false),set_config('app.test_exec',gen_random_uuid()::text,false),set_config('app.test_outsider',gen_random_uuid()::text,false);
+insert into auth.users(id,email,email_confirmed_at)
+select u::uuid,'ppm-local-'||u||'@example.invalid',now() from unnest(array[current_setting('app.test_admin'),current_setting('app.test_pm'),current_setting('app.test_exec'),current_setting('app.test_outsider')]) u;
+insert into public.user_profiles(user_id,is_active) select u::uuid,true from unnest(array[current_setting('app.test_admin'),current_setting('app.test_pm'),current_setting('app.test_exec'),current_setting('app.test_outsider')]) u;
+insert into public.user_global_role_assignments(user_id,role_code,reason) values(current_setting('app.test_admin')::uuid,'platform_admin','Isolated validation'),(current_setting('app.test_exec')::uuid,'executive_viewer','Isolated validation');
+select set_config('request.jwt.claim.sub',current_setting('app.test_admin'),false),set_config('request.jwt.claims',json_build_object('sub',current_setting('app.test_admin'),'role','authenticated')::text,false);
+set local role authenticated;
+select set_config('app.test_project',public.create_project_register_entry('LOCAL-SNAPSHOT','Original project name',null,null,current_setting('app.test_pm')::uuid,null,null,null,'UTC','USD')::text,false);
+insert into public.project_milestones(project_id,milestone_code,name,baseline_due_date) values(current_setting('app.test_project')::uuid,'BEFORE','Original milestone',current_date+10);
+reset role;
+select set_config('request.jwt.claims','{"role":"service_role"}',false);
+set local role service_role;
+select set_config('app.test_version',(public.manage_reporting_configuration(current_setting('app.test_admin')::uuid,'create_draft',jsonb_build_object('scope_type','global','configuration_code','LOCAL-SNAPSHOT','name','Synthetic test configuration','effective_from',now()-interval '1 day'),'Isolated configuration') -> 'version' ->> 'id'),false);
+select public.manage_reporting_configuration(current_setting('app.test_admin')::uuid,'save_draft_rules',jsonb_build_object('configuration_version_id',current_setting('app.test_version')::uuid,'dimensions','[{"dimension_code":"delivery","name":"Delivery","weight":1}]'::jsonb,'kpis','[{"dimension_code":"delivery","kpi_code":"milestone_count","name":"Milestone count","calculation_method":"count","formula_template":"count_v1","parameters":{"source":"project_milestones"},"weight":1}]'::jsonb),'Isolated fixture rules');
+select public.manage_reporting_configuration(current_setting('app.test_admin')::uuid,'submit',jsonb_build_object('configuration_version_id',current_setting('app.test_version')::uuid),'Isolated submission');
+select public.manage_reporting_configuration(current_setting('app.test_admin')::uuid,'approve',jsonb_build_object('configuration_version_id',current_setting('app.test_version')::uuid),'Isolated approval');
+select public.manage_reporting_configuration(current_setting('app.test_admin')::uuid,'publish',jsonb_build_object('configuration_version_id',current_setting('app.test_version')::uuid),'Isolated publication');
+commit;
+
+-- Close in a genuinely separate committed transaction.
+begin;
+set local role service_role;
+select set_config('app.test_cycle',(public.create_reporting_cycle(current_setting('app.test_admin')::uuid,'LOCAL-SNAPSHOT',current_date-6,current_date,now(),current_date,'UTC','Isolated cycle') ->> 'reporting_cycle_id'),false);
+select public.close_reporting_cycle(current_setting('app.test_admin')::uuid,current_setting('app.test_cycle')::uuid,'Isolated cycle closure');
+do $$begin
+ if not exists(select 1 from public.reporting_cycles where id=current_setting('app.test_cycle')::uuid and closure_configuration_links @> jsonb_build_array(jsonb_build_object('configuration_version_id',current_setting('app.test_version')::uuid,'scope_type','global'))) then raise exception 'Committed configuration missing at closure';end if;
+end$$;
+commit;
+
+-- Change current source data and supersede the captured configuration after closure.
+begin;
+select set_config('request.jwt.claims',json_build_object('sub',current_setting('app.test_admin'),'role','authenticated')::text,false);
+set local role authenticated;
+update public.projects set name='Changed after closure' where id=current_setting('app.test_project')::uuid;
+insert into public.project_milestones(project_id,milestone_code,name,baseline_due_date) values(current_setting('app.test_project')::uuid,'AFTER','Late milestone',current_date+20);
+reset role;
+select set_config('request.jwt.claims','{"role":"service_role"}',false);
+set local role service_role;
+select public.manage_reporting_configuration(current_setting('app.test_admin')::uuid,'supersede',jsonb_build_object('configuration_version_id',current_setting('app.test_version')::uuid),'Isolated supersession');
+commit;
+
+-- Delayed build must use the original closure state and captured config version.
+begin;
+set local role service_role;
+select set_config('app.test_snapshot',(public.build_weekly_portfolio_snapshot(current_setting('app.test_cycle')::uuid,current_setting('app.test_admin')::uuid)->>'portfolio_snapshot_id'),false);
+select public.finalize_weekly_portfolio_snapshot(current_setting('app.test_snapshot')::uuid,current_setting('app.test_admin')::uuid);
+do $$declare ps uuid;begin
+ if not exists(select 1 from public.portfolio_snapshots where id=current_setting('app.test_snapshot')::uuid and snapshot_status='finalized') then raise exception 'Snapshot not finalized';end if;
+ if not exists(select 1 from public.snapshot_config_links where portfolio_snapshot_id=current_setting('app.test_snapshot')::uuid and configuration_version_id=current_setting('app.test_version')::uuid) then raise exception 'Superseded closure configuration lost';end if;
+ select id into ps from public.project_snapshots where portfolio_snapshot_id=current_setting('app.test_snapshot')::uuid and project_id=current_setting('app.test_project')::uuid and snapshot_payload->'project_record'->>'name'='Original project name';
+ if ps is null then raise exception 'Historical project state not captured';end if;
+ if not exists(select 1 from public.snapshot_metric_values where project_snapshot_id=ps and kpi_code='milestone_count' and numeric_value=1 and configuration_version_id=current_setting('app.test_version')::uuid) then raise exception 'Historical metric must count exactly one pre-closure milestone';end if;
+ begin
+ update public.snapshot_metric_values set numeric_value=99 where project_snapshot_id=ps;
+ raise exception 'Test failure: finalized metric changed';
+ exception when others then if sqlerrm not like '%immutable%' then raise;end if;end;
+ begin
+ update public.portfolio_snapshots set portfolio_summary='{}' where id=current_setting('app.test_snapshot')::uuid;
+ raise exception 'Test failure: finalized summary changed';
+ exception when others then if sqlerrm not like '%Only approved build-time%' then raise;end if;end;
+end$$;
+commit;
+begin;
+select set_config('request.jwt.claim.sub',current_setting('app.test_exec'),false),set_config('request.jwt.claims',json_build_object('sub',current_setting('app.test_exec'),'role','authenticated')::text,false);
+set local role authenticated;
+do $$begin
+ if not exists(select 1 from public.portfolio_snapshot_index where id=current_setting('app.test_snapshot')::uuid) then raise exception 'Executive cannot see finalized metadata';end if;
+ if exists(select 1 from public.snapshot_metric_values m join public.project_snapshot_index s on s.id=m.project_snapshot_id where s.portfolio_snapshot_id=current_setting('app.test_snapshot')::uuid) then raise exception 'Executive can see unclassified metrics';end if;
+end$$;
+reset role;
+select set_config('request.jwt.claim.sub',current_setting('app.test_outsider'),false),set_config('request.jwt.claims',json_build_object('sub',current_setting('app.test_outsider'),'role','authenticated')::text,false);
+set local role authenticated;
+do $$begin
+ if exists(select 1 from public.portfolio_snapshot_index where id=current_setting('app.test_snapshot')::uuid) then raise exception 'Outsider can see snapshot metadata';end if;
+end$$;
+commit;
+\echo 'MULTI_TRANSACTION_SNAPSHOT_REGRESSION_PASSED'
