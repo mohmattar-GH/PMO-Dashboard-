@@ -44,7 +44,7 @@ async function signIn(page,account){
  await page.getByRole("heading",{name:"Executive Overview",exact:true}).waitFor({timeout:30000});
 }
 async function nav(page,name){
- await page.getByRole("navigation",{name:"Primary navigation"}).getByRole("button",{name:new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+"$")}).click();
+ await page.getByRole("navigation",{name:"Primary navigation"}).getByRole("button").filter({hasText:name}).click();
  await page.getByRole("heading",{name,exact:true,level:1}).waitFor();
 }
 try{
