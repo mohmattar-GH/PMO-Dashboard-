@@ -77,14 +77,16 @@ try{
  await page.getByRole("button",{name:"Payments",exact:true}).click();
  const controls=page.getByRole("heading",{name:"Financial transaction controls",exact:true}).locator("..");
  await controls.getByRole("heading",{name:"Financial transaction controls",exact:true}).waitFor();
+ // Wrapped select labels can include option text in their accessible names.
+ // Match the leading label text and target the actual form control.
  const reason="Disposable commercial regression";
  async function transact(action,{invoiceId,cashId,allocationId,amount}={},errorPattern){
-   await controls.getByLabel("Action",{exact:true}).selectOption(action);
-   if(invoiceId)await controls.getByLabel("Invoice",{exact:true}).selectOption(invoiceId);
-   if(cashId)await controls.getByLabel("Cash transaction",{exact:true}).selectOption(cashId);
-   if(allocationId)await controls.getByLabel("Active allocation",{exact:true}).selectOption(allocationId);
-   if(amount)await controls.getByLabel("Allocation amount",{exact:true}).fill(String(amount));
-   await controls.getByLabel("Reason",{exact:true}).fill(reason);
+   await controls.locator("label").filter({hasText:/^Action\b/}).locator("select").selectOption(action);
+   if(invoiceId)await controls.locator("label").filter({hasText:/^Invoice\b/}).locator("select").selectOption(invoiceId);
+   if(cashId)await controls.locator("label").filter({hasText:/^Cash transaction\b/}).locator("select").selectOption(cashId);
+   if(allocationId)await controls.locator("label").filter({hasText:/^Active allocation\b/}).locator("select").selectOption(allocationId);
+   if(amount)await controls.locator("label").filter({hasText:/^Allocation amount\b/}).locator("input").fill(String(amount));
+   await controls.locator("label").filter({hasText:/^Reason\b/}).locator("textarea").fill(reason);
    await controls.getByRole("checkbox").check();
    await controls.getByRole("button",{name:"Execute action",exact:true}).click();
    if(errorPattern){
@@ -93,7 +95,7 @@ try{
      assert.match(await alert.innerText(),errorPattern);
    }else{
      // Successful actions remount the controls and clear the reason.
-     await controls.getByLabel("Reason",{exact:true}).waitFor({timeout:30000});
+     await controls.locator("label").filter({hasText:/^Reason\b/}).locator("textarea").waitFor({timeout:30000});
      await page.waitForFunction(()=>Array.from(document.querySelectorAll("textarea")).some(t=>t.closest("section")?.querySelector("h3")?.textContent==="Financial transaction controls"&&t.value===""),null,{timeout:30000});
      assert.equal(await controls.getByRole("alert").count(),0);
    }
@@ -104,9 +106,9 @@ try{
  assert.equal(approved.status,"approved");assert.equal(approved.approved_by,admin.id);assert.ok(approved.approved_at);assert.equal(approved.approval_reason,reason);
  const confirmed=ok(await admin.api.from("project_cash_transactions").select("status,confirmed_by,confirmed_at,confirmation_reason,amount").eq("id",receipt.id).single(),"confirmed receipt");
  assert.equal(confirmed.status,"confirmed");assert.equal(confirmed.confirmed_by,admin.id);assert.ok(confirmed.confirmed_at);assert.equal(confirmed.confirmation_reason,reason);
- await controls.getByLabel("Action",{exact:true}).selectOption("allocate");
- await controls.getByLabel("Invoice",{exact:true}).selectOption(invoice.id);
- assert.equal(await controls.getByLabel("Cash transaction",{exact:true}).locator("option").filter({hasText:"UAT-EUR-80"}).count(),0,"foreign currency hidden by selector");
+ await controls.locator("label").filter({hasText:/^Action\b/}).locator("select").selectOption("allocate");
+ await controls.locator("label").filter({hasText:/^Invoice\b/}).locator("select").selectOption(invoice.id);
+ assert.equal(await controls.locator("label").filter({hasText:/^Cash transaction\b/}).locator("select").locator("option").filter({hasText:"UAT-EUR-80"}).count(),0,"foreign currency hidden by selector");
  const mismatch=await admin.api.rpc("allocate_invoice_cash",{p_project_id:project,p_invoice_id:invoice.id,p_cash_transaction_id:foreign.id,p_amount:1,p_reason:reason});
  assert.ok(mismatch.error,"cross-currency allocation denied by database");
  await transact("allocate",{invoiceId:invoice.id,cashId:receipt.id,amount:40});
