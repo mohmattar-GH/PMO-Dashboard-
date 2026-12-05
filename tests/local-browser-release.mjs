@@ -75,7 +75,7 @@ try{
  const foreign=ok(await admin.api.from("project_cash_transactions").insert({project_id:project,transaction_reference:"UAT-EUR-80",transaction_type:"payment",transaction_date:"2026-11-01",currency_code:"EUR",amount:80}).select("id").single(),"foreign currency receipt");
  ok(await admin.api.from("project_cash_transactions").update({status:"confirmed",confirmation_reason:"Disposable currency isolation test"}).eq("id",foreign.id).select("id").single(),"confirm foreign currency");
  await page.getByRole("button",{name:"Payments",exact:true}).click();
- const controls=page.locator("section").filter({has:page.getByRole("heading",{name:"Financial transaction controls",exact:true})});
+ const controls=page.getByRole("heading",{name:"Financial transaction controls",exact:true}).locator("..");
  await controls.getByRole("heading",{name:"Financial transaction controls",exact:true}).waitFor();
  const reason="Disposable commercial regression";
  async function transact(action,{invoiceId,cashId,allocationId,amount}={},errorPattern){
@@ -93,7 +93,7 @@ try{
      assert.match(await alert.innerText(),errorPattern);
    }else{
      // Successful actions remount the controls and clear the reason.
-     await controls.getByLabel("Reason",{exact:true}).filter({visible:true}).waitFor({timeout:30000});
+     await controls.getByLabel("Reason",{exact:true}).waitFor({timeout:30000});
      await page.waitForFunction(()=>Array.from(document.querySelectorAll("textarea")).some(t=>t.closest("section")?.querySelector("h3")?.textContent==="Financial transaction controls"&&t.value===""),null,{timeout:30000});
      assert.equal(await controls.getByRole("alert").count(),0);
    }
