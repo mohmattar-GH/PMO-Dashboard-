@@ -67,6 +67,71 @@ try{
  await page.getByRole("button",{name:"Exit presentation",exact:true}).click();
  await nav(page,"Projects Register");
  await page.getByRole("button",{name:"Browser fixture project",exact:true}).click();
+
+ // U15/U16: exercise the financial action UI using real authenticated browser
+ // requests. Fixtures are created through the authenticated API, never service role.
+ const invoice=ok(await admin.api.from("project_invoices").insert({project_id:project,invoice_reference:"UAT-INV-100",currency_code:"USD",subtotal_amount:100,total_amount:100}).select("id").single(),"draft invoice");
+ const receipt=ok(await admin.api.from("project_cash_transactions").insert({project_id:project,transaction_reference:"UAT-CASH-80",transaction_type:"payment",transaction_date:"2026-11-01",currency_code:"USD",amount:80}).select("id").single(),"pending receipt");
+ const foreign=ok(await admin.api.from("project_cash_transactions").insert({project_id:project,transaction_reference:"UAT-EUR-80",transaction_type:"payment",transaction_date:"2026-11-01",currency_code:"EUR",amount:80}).select("id").single(),"foreign currency receipt");
+ ok(await admin.api.from("project_cash_transactions").update({status:"confirmed",confirmation_reason:"Disposable currency isolation test"}).eq("id",foreign.id).select("id").single(),"confirm foreign currency");
+ await page.getByRole("button",{name:"Payments",exact:true}).click();
+ const controls=page.locator("section").filter({has:page.getByRole("heading",{name:"Financial transaction controls",exact:true})});
+ await controls.getByRole("heading",{name:"Financial transaction controls",exact:true}).waitFor();
+ const reason="Disposable commercial regression";
+ async function transact(action,{invoiceId,cashId,allocationId,amount}={},errorPattern){
+   await controls.getByLabel("Action",{exact:true}).selectOption(action);
+   if(invoiceId)await controls.getByLabel("Invoice",{exact:true}).selectOption(invoiceId);
+   if(cashId)await controls.getByLabel("Cash transaction",{exact:true}).selectOption(cashId);
+   if(allocationId)await controls.getByLabel("Active allocation",{exact:true}).selectOption(allocationId);
+   if(amount)await controls.getByLabel("Allocation amount",{exact:true}).fill(String(amount));
+   await controls.getByLabel("Reason",{exact:true}).fill(reason);
+   await controls.getByRole("checkbox").check();
+   await controls.getByRole("button",{name:"Execute action",exact:true}).click();
+   if(errorPattern){
+     const alert=controls.getByRole("alert");
+     await alert.waitFor({timeout:30000});
+     assert.match(await alert.innerText(),errorPattern);
+   }else{
+     // Successful actions remount the controls and clear the reason.
+     await controls.getByLabel("Reason",{exact:true}).filter({visible:true}).waitFor({timeout:30000});
+     await page.waitForFunction(()=>Array.from(document.querySelectorAll("textarea")).some(t=>t.closest("section")?.querySelector("h3")?.textContent==="Financial transaction controls"&&t.value===""),null,{timeout:30000});
+     assert.equal(await controls.getByRole("alert").count(),0);
+   }
+ }
+ await transact("approve",{invoiceId:invoice.id});
+ await transact("confirm",{cashId:receipt.id});
+ const approved=ok(await admin.api.from("project_invoices").select("status,approved_by,approved_at,approval_reason,total_amount").eq("id",invoice.id).single(),"approved invoice");
+ assert.equal(approved.status,"approved");assert.equal(approved.approved_by,admin.id);assert.ok(approved.approved_at);assert.equal(approved.approval_reason,reason);
+ const confirmed=ok(await admin.api.from("project_cash_transactions").select("status,confirmed_by,confirmed_at,confirmation_reason,amount").eq("id",receipt.id).single(),"confirmed receipt");
+ assert.equal(confirmed.status,"confirmed");assert.equal(confirmed.confirmed_by,admin.id);assert.ok(confirmed.confirmed_at);assert.equal(confirmed.confirmation_reason,reason);
+ await controls.getByLabel("Action",{exact:true}).selectOption("allocate");
+ await controls.getByLabel("Invoice",{exact:true}).selectOption(invoice.id);
+ assert.equal(await controls.getByLabel("Cash transaction",{exact:true}).locator("option").filter({hasText:"UAT-EUR-80"}).count(),0,"foreign currency hidden by selector");
+ const mismatch=await admin.api.rpc("allocate_invoice_cash",{p_project_id:project,p_invoice_id:invoice.id,p_cash_transaction_id:foreign.id,p_amount:1,p_reason:reason});
+ assert.ok(mismatch.error,"cross-currency allocation denied by database");
+ await transact("allocate",{invoiceId:invoice.id,cashId:receipt.id,amount:40});
+ const balance=ok(await admin.api.from("project_invoice_balances").select("applied_amount,outstanding_amount").eq("invoice_id",invoice.id).single(),"invoice reconciliation");
+ assert.equal(Number(balance.applied_amount),40);assert.equal(Number(balance.outstanding_amount),60);
+ const cashBalance=ok(await admin.api.from("project_cash_reconciliation").select("applied_amount,unallocated_amount").eq("id",receipt.id).single(),"cash reconciliation");
+ assert.equal(Number(cashBalance.applied_amount),40);assert.equal(Number(cashBalance.unallocated_amount),40);
+ const allocation=ok(await admin.api.from("invoice_payment_allocations").select("id,status,allocated_amount").eq("invoice_id",invoice.id).single(),"allocation history");
+ assert.equal(allocation.status,"active");assert.equal(Number(allocation.allocated_amount),40);
+ assert.equal(ok(await viewer.api.from("project_invoices").select("id").eq("id",invoice.id),"viewer finance scope").length,0);
+ assert.ok((await viewer.api.rpc("allocate_invoice_cash",{p_project_id:project,p_invoice_id:invoice.id,p_cash_transaction_id:receipt.id,p_amount:1,p_reason:reason})).error,"viewer allocation denied");
+ await transact("cancel_invoice",{invoiceId:invoice.id},/reverse active allocations/i);
+ await transact("correct_cash",{cashId:receipt.id},/reverse active allocations/i);
+ await transact("reverse",{allocationId:allocation.id});
+ const reversed=ok(await admin.api.from("invoice_payment_allocations").select("status,allocated_amount,reversal_reason,reversed_by").eq("id",allocation.id).single(),"reversed allocation history");
+ assert.equal(reversed.status,"reversed");assert.equal(Number(reversed.allocated_amount),40);assert.equal(reversed.reversed_by,admin.id);assert.equal(reversed.reversal_reason,reason);
+ await transact("cancel_invoice",{invoiceId:invoice.id});
+ await transact("correct_cash",{cashId:receipt.id});
+ const correctedInvoice=ok(await admin.api.from("project_invoices").select("status,total_amount,approved_by,approved_at,approval_reason,correction_reason,corrected_by").eq("id",invoice.id).single(),"cancelled invoice history");
+ assert.equal(correctedInvoice.status,"cancelled");assert.equal(Number(correctedInvoice.total_amount),100);assert.equal(correctedInvoice.approved_by,approved.approved_by);assert.equal(correctedInvoice.approved_at,approved.approved_at);assert.equal(correctedInvoice.approval_reason,approved.approval_reason);assert.equal(correctedInvoice.corrected_by,admin.id);assert.equal(correctedInvoice.correction_reason,reason);
+ const correctedCash=ok(await admin.api.from("project_cash_transactions").select("status,amount,confirmed_by,confirmed_at,confirmation_reason,correction_reason,corrected_by").eq("id",receipt.id).single(),"reversed cash history");
+ assert.equal(correctedCash.status,"reversed");assert.equal(Number(correctedCash.amount),80);assert.equal(correctedCash.confirmed_by,confirmed.confirmed_by);assert.equal(correctedCash.confirmed_at,confirmed.confirmed_at);assert.equal(correctedCash.confirmation_reason,confirmed.confirmation_reason);assert.equal(correctedCash.corrected_by,admin.id);assert.equal(correctedCash.correction_reason,reason);
+ assert.equal(ok(await admin.api.from("project_invoice_balances").select("invoice_id").eq("invoice_id",invoice.id),"cancelled balance exclusion").length,0);
+ assert.equal(ok(await admin.api.from("project_cash_reconciliation").select("id").eq("id",receipt.id),"reversed cash exclusion").length,0);
+ console.log("BROWSER_COMMERCIAL_RECONCILIATION_AND_CORRECTIONS_PASSED");
  await page.getByRole("button",{name:"Documents",exact:true}).click();
  const row=page.getByRole("row").filter({hasText:"Browser fixture document"});
  await row.getByRole("button",{name:"Versions & files"}).click();
