@@ -1,4 +1,3 @@
-
 -- Permit the closure-boundary metadata keys written by the snapshot builder.
 do $migration$
 declare

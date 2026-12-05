@@ -1,4 +1,3 @@
-
 -- Migration 051: capture immutable transaction-visibility boundary when a cycle closes.
 -- Scheduled cutoff_at is retained as reporting metadata; closure_snapshot is authoritative
 -- for the exact committed database state used by the weekly snapshot.
