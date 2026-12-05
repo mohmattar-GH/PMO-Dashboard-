@@ -30,33 +30,18 @@ A standalone Project Portfolio Management platform for project execution, portfo
 - Supabase Row Level Security (RLS) protects exposed tables and private storage resources.
 - No service-role secret is exposed to browser code.
 
-## Current implementation status — 24 November 2026
+## Current implementation status — 5 December 2026
 
-### Supabase backend
+**0.1.0-rc.1 — technical release candidate for UAT, not production approval.**
 
-The dedicated Supabase project has migrations and database foundations for identity and access, project registry and memberships, reporting configuration and snapshots, project operations, lifecycle and phase history, Change Requests, deliverable submissions and PM acceptance, notifications, dashboard layouts, and master-schedule events.
+The initial administrator and three initial configuration versions are active. Integrated isolated CI passed migration replay, historical snapshot generation/finalization, real local Auth and browser administration, private file upload/download, exports and stale-session access denial. Frontend CI and dependency audit passed (zero reported vulnerabilities). The live PMO database has 139 migrations, no projects or reporting cycles, and no enabled notification rules.
 
-The latest verified inspection (23 November) confirmed RLS enabled on the listed public tables. No platform administrator, project memberships, or operational records had been provisioned at that inspection. The database foundation is not evidence of completed end-to-end workflows.
+The product owner deferred the leaked-password protection warning. Real administrator sign-in in the intended acceptance environment, broader business UAT, remaining scope disposition and final release approval are outstanding. Publishing remains user-controlled.
 
-### Frontend
-
-The repository contains an initial Next.js App Router / React / TypeScript application increment, including:
-
-- Supabase server/browser clients and session refresh.
-- Email/password login and sign-out.
-- Responsive application shell with the approved 12-section navigation.
-- Executive Overview server-side reads for project counts, milestones, open Change Requests, unaccepted deliverables, unread notifications, and latest portfolio snapshot.
-- An access-setup warning when a signed-in user has no active global role or project membership.
-
-Other navigation destinations are not yet complete operational modules. The application is not a first-release candidate until modules, secure provisioning, authorization, and end-to-end testing are completed.
-
-### CI status
-
-The latest inspected Frontend CI run on `main` was run 6, commit `f998019adb09947e2444d61a49f08440fb0ba54d`, and failed at the Node.js setup step because npm caching was configured without a dependency lockfile. Type-check and production-build steps were skipped, not passed. The workflow has been corrected to remove the unsupported cache dependency; a new run must verify both checks before CI can be considered green.
-
-### UI and delivery gate
-
-The first-round UI blueprint in `docs/UI_REVIEW_ROUND_1_2026-11-22.md` was accepted on 23 November 2026 as the baseline for the first software release. Post-release UI changes may be requested after review of the first release.
+- [Release candidate notes](docs/RELEASE_CANDIDATE_0.1.0_RC1.md)
+- [UAT checklist](docs/UAT_0.1.0_RC1.md)
+- [Release readiness history](docs/RELEASE_READINESS_2026-12-05.md)
+- [Integrated CI evidence](https://github.com/mohmattar-GH/PMO-Dashboard-/actions/runs/47528023971)
 
 ## Delivery sequence
 
