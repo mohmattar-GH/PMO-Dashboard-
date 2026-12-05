@@ -1,0 +1,71 @@
+# Executive PPM Platform — release readiness
+**Status: NOT APPROVED FOR RELEASE** · 5 December 2026
+
+Scope: `mohmattar-GH/PMO-Dashboard-` and dedicated Supabase project `oihawkpbtgqxxliaamxs`. Do not deploy or publish the frontend, change Staff Time & Performance, or apply old migrations to an already migrated database.
+
+## 1. Initial administrator bootstrap
+
+Current verified state: zero Auth users, application profiles or projects. One Standard Project Lifecycle v1 draft exists; no published reporting or CR configuration and no finalized snapshots.
+
+1. Confirm the intended initial administrator's work email and display name. Use the PMO project's Supabase Auth dashboard, not the Staff Time project. Create or invite the real account through Auth and complete confirmation. Never put passwords, secrets, service keys or access tokens in the repository or chat.
+2. Verify the exact confirmed Auth user UUID. The first platform administrator cannot be created through the in-app directory because that directory itself requires an existing active administrator.
+3. With explicit authorization for this identity, a trusted database operator should use the one-time privileged bootstrap below. Set the UUID and display name in the placeholders, review project identity, then run in a single transaction. The script intentionally rejects any previous active admin assignment and does not create an Auth account or reset passwords.
+
+```sql
+begin;
+select set_config('app.bootstrap_user_id','REPLACE_WITH_CONFIRMED_AUTH_UUID',true);
+select set_config('app.bootstrap_display_name','REPLACE_WITH_APPROVED_DISPLAY_NAME',true);
+do $bootstrap$
+declare
+ u uuid:=current_setting('app.bootstrap_user_id')::uuid;
+ n text:=btrim(current_setting('app.bootstrap_display_name'));
+ assignment_id uuid;
+begin
+ perform pg_advisory_xact_lock(hashtextextended('ppm_access_administration',0));
+ if exists(select 1 from public.user_global_role_assignments where role_code='platform_admin' and status='active') then
+  raise exception 'Bootstrap prohibited: administrator assignment already exists';
+ end if;
+ if not exists(select 1 from auth.users where id=u and email_confirmed_at is not null) then
+  raise exception 'Confirmed Auth identity required';
+ end if;
+ if n='' or n like 'REPLACE_WITH_%' then raise exception 'Approved display name required';end if;
+ if exists(select 1 from public.user_profiles where user_id=u and not is_active) then raise exception 'Do not reactivate an inactive account through bootstrap';end if;
+ insert into public.user_profiles(user_id,display_name,is_active) values(u,n,true)
+ on conflict(user_id) do update set display_name=excluded.display_name,updated_at=now();
+ insert into public.user_global_role_assignments(user_id,role_code,status,reason)
+ values(u,'platform_admin','active','Explicitly authorized first administrator bootstrap') returning id into assignment_id;
+ insert into private.security_audit_events(actor_user_id,action,entity_schema,entity_table,entity_id,reason,after_data)
+ values(null,'initial_admin_bootstrap','public','user_global_role_assignments',assignment_id,'Explicitly authorized first administrator bootstrap',jsonb_build_object('user_id',u,'role_code','platform_admin'));
+end $bootstrap$;
+commit;
+```
+
+The privileged script is a manual runbook, not a new exposed RPC. No real bootstrap was executed. After sign-in confirm the account can use Administration and Configuration; add additional authorized users through the in-app governed directory.
+
+## 2. Business configuration approval
+
+- Review the seeded Standard Project Lifecycle draft (phase names, order, allowed transitions, terminal states). Publish only the approved baseline; verify lifecycle administration route or governed operator procedure before first project setup.
+- Approve reporting dimensions, weights, formula mappings, missing-data policy, overall thresholds and critical dimensions, risk probability/impact scales and scoring weights. The example regression values are synthetic and must not be used as production decisions.
+- Approve CR impact dimensions, decision authority, staged-review role order, SLA, required fields and escalation recipients. Use the impact-only mode if staged definitions are not approved.
+- Approve notification rules, acknowledgement requirements, project override policies and explicit financial visibility grants. Do not enable real notifications until recipients are confirmed.
+- Configure project/client/portfolio master data and initial roles. Confirm the first reporting cycle dates, time zone and cutoff; agree that actual closure visibility is distinguished from scheduled cutoff.
+
+## 3. Release verification gates
+
+| Gate | Acceptance evidence |
+|---|---|
+| Migration inventory | Canonical database migration names and normalized SQL blob hashes match repository. Do not treat parity as proof of clean replay. |
+| Clean database replay | Isolated CI migration replay succeeds on disposable database. |
+| Historical snapshot | Separate committed transactions prove closure lineage survives supersession, post-closure source changes excluded, finalization and immutability. |
+| Security | Authenticated role isolation across projects, commercial metrics, classified docs, delegation, snapshot metadata, inactive profiles; anonymous access denied; no high/critical security findings. |
+| Real Auth and Storage | Sign-in/out, account deactivation/session handling, actual upload/download and unauthorized file access, incomplete uploads, document permissions. |
+| Browser UAT | Project workspace, CR approval, financial correction/allocation, document versions, weekly reviews, reports, fullscreen and Excel/PDF exports. |
+| Dependencies | Reproducible `npm ci`, typecheck, build, export smoke tests; review outstanding moderate dependency advisories. |
+| Remaining functional scope | General action-level delegation, arbitrary branching/rework, financial correction separation of duties, historical financial classification, full escalation chains: explicitly accept or close before release. |
+| Publishing | User approval of verified release candidate; user performs publishing. |
+
+## 4. Automated validation
+
+`.github/workflows/release-validation.yml` runs an isolated local Supabase replay, rollback SQL and multi-transaction snapshot regression, plus production dependency audit. The local snapshot test commits synthetic fixtures only inside the disposable CI environment; never point it at the remote project. Initial local startup failed before tests ran; diagnostic retry remains to be verified. Existing frontend CI now uses the committed lockfile and `npm ci`.
+
+Release readiness is a gate, not a percentage. No production deployment is authorized or performed.
