@@ -168,3 +168,133 @@ try{
  await context.close();
  console.log("BROWSER_DEACTIVATION_AND_STALE_JWT_PASSED");
 }finally{await browser.close();}
+
+
+// Extended UAT API regression. This inherits the strict loopback/disposable guard
+// above, uses real Auth sessions, and never writes fixtures to the remote project.
+{
+ const why="Disposable acceptance regression";
+ async function denied(promise,label,pattern){
+   const r=await promise;assert.ok(r.error||Array.isArray(r.data)&&r.data.length===0,label+" unexpectedly succeeded");
+   if(pattern)assert.match(r.error?.message??"",pattern,label);
+ }
+ async function one(api,table,columns,id){return ok(await api.from(table).select(columns).eq("id",id).single(),table+" state");}
+ const contract=ok(await admin.api.from("project_contracts").insert({project_id:project,contract_reference:"UAT-CONTRACT",contract_title:"Disposable contract",currency_code:"USD",original_contract_value:1000}).select("id").single(),"register contract");
+ ok(await admin.api.from("project_financial_terms").insert({project_id:project,currency_code:"USD",original_contract_value:1000}).select("id").single(),"register financial terms");
+ const milestone=ok(await pm.api.from("project_milestones").insert({project_id:project,milestone_code:"UAT-M1",name:"Disposable milestone",baseline_start_date:"2027-01-01",baseline_due_date:"2027-01-31",forecast_due_date:"2027-02-02"}).select("id").single(),"register milestone");
+ const activity=ok(await pm.api.from("project_activities").insert({project_id:project,milestone_id:milestone.id,activity_code:"UAT-A1",name:"Disposable activity",baseline_start_date:"2027-01-01",baseline_due_date:"2027-01-15",forecast_due_date:"2027-01-17"}).select("id").single(),"register activity");
+ assert.equal((await one(pm.api,"project_activities","baseline_due_date,forecast_due_date",activity.id)).forecast_due_date,"2027-01-17");
+ const dimensions=["scope","schedule","cost","resources","risk","contractual","licenses","operational_readiness"];
+ const wf=ok(await admin.api.rpc("create_ppm_workflow_draft",{p_template_id:null,p_module_code:"change_request",p_template_name:"Disposable eight-impact UAT",p_project_id:project,p_stages:[{stage_code:"review",stage_name:"Review",sequence_no:1,required_role_codes:["project_manager"]},{stage_code:"accepted",stage_name:"Accepted",sequence_no:2,is_terminal:true,decision_outcome:"approved"}],p_transitions:[{from_stage:"review",to_stage:"accepted",action_code:"approve",action_label:"Approve",allowed_role_codes:["project_manager"]}],p_dimensions:dimensions.map((d,i)=>({dimension_code:d,dimension_label:d,sequence_no:i+1,is_required:true}))}),"create impact-only draft");
+ const version=wf.workflow_version_id;
+ ok(await admin.api.rpc("publish_ppm_workflow_version",{p_workflow_version_id:version}),"publish impact-only test configuration");
+ await denied(admin.api.from("ppm_workflow_impact_dimensions").update({dimension_label:"Tampered"}).eq("workflow_version_id",version).select("id"),"published config immutable");
+ async function draft(actor,ref,linked=true){
+   return ok(await actor.api.from("project_change_requests").insert({project_id:project,cr_reference:ref,title:ref,description:"Disposable CR description",justification:"Disposable CR justification",requested_by:actor.id,assigned_to:pm.id,workflow_version_id:version,contract_id:linked?contract.id:null}).select("id").single(),"draft "+ref).id;
+ }
+ async function assess(actor,id,delta=0){
+   ok(await actor.api.from("project_change_request_impacts").insert(dimensions.map(d=>({project_id:project,change_request_id:id,impact_dimension:d,assessment_status:"assessed",impact_summary:"Disposable "+d+" assessment",cost_delta:d==="cost"&&delta?delta:null,currency_code:d==="cost"&&delta?"USD":null}))).select("id"),"eight assessed dimensions");
+ }
+ const submit=(actor,id)=>actor.api.rpc("submit_project_change_request",{p_change_request_id:id,p_reason:why});
+ const decide=(actor,id,p_decision)=>actor.api.rpc("decide_project_change_request",{p_change_request_id:id,p_decision,p_reason:why});
+ const variation=async id=>ok(await admin.api.rpc("create_change_request_contract_variation",{p_change_request_id:id}),"link draft variation").contract_variation_id;
+ async function schedule(id,due){
+   return ok(await admin.api.from("project_change_request_schedule_changes").insert({project_id:project,change_request_id:id,target_type:"milestone",milestone_id:milestone.id,proposed_due_date:due,change_reason:why}).select("id,expected_due_date").single(),"capture baseline proposal");
+ }
+ const first=await draft(admin,"UAT-CR-FIRST");
+ await denied(submit(admin,first),"missing mandatory assessments",/every required impact/i);
+ await denied(admin.api.from("project_change_request_impacts").insert({project_id:project,change_request_id:first,impact_dimension:"scope",assessment_status:"not_applicable"}).select("id"),"missing N/A reason");
+ await assess(admin,first,150);
+ await denied(submit(admin,first),"unlinked financial impact",/matching draft contract variation/i);
+ const firstVar=await variation(first);
+ const proposal=await schedule(first,"2027-02-10");assert.equal(proposal.expected_due_date,"2027-01-31");
+ const stale=await draft(admin,"UAT-CR-STALE");
+ await assess(admin,stale,50);const staleVar=await variation(stale);
+ const staleProposal=await schedule(stale,"2027-02-20");assert.equal(staleProposal.expected_due_date,"2027-01-31");
+ ok(await submit(admin,first),"submit first CR");ok(await submit(admin,stale),"submit competing CR");
+ await denied(decide(admin,first,"accept"),"requester cannot decide");
+ await denied(decide(outsider,first,"accept"),"outsider cannot decide");
+ ok(await decide(pm,first,"accept"),"PM accepts first CR");
+ const revised=await one(admin.api,"project_milestones","baseline_due_date,approved_revised_due_date,forecast_due_date",milestone.id);
+ assert.equal(revised.baseline_due_date,"2027-01-31");assert.equal(revised.approved_revised_due_date,"2027-02-10");assert.equal(revised.forecast_due_date,"2027-02-02");
+ assert.equal((await one(admin.api,"project_contract_variations","status",firstVar)).status,"approved");
+ async function terms(){return ok(await admin.api.from("project_financial_terms").select("original_contract_value,approved_variations,revised_contract_value").eq("project_id",project).single(),"contract totals");}
+ let total=await terms();assert.equal(Number(total.original_contract_value),1000);assert.equal(Number(total.approved_variations),150);assert.equal(Number(total.revised_contract_value),1150);
+ await denied(decide(pm,stale,"accept"),"stale baseline rejected",/baseline changed|target completed/i);
+ assert.equal((await one(admin.api,"project_change_requests","status",stale)).status,"submitted");
+ assert.equal((await one(admin.api,"project_contract_variations","status",staleVar)).status,"draft");
+ assert.equal((await one(admin.api,"project_change_request_schedule_changes","applied_at",staleProposal.id)).applied_at,null);
+ assert.equal(Number((await terms()).revised_contract_value),1150);
+ ok(await decide(pm,stale,"reject"),"reject stale CR");
+ assert.equal((await one(admin.api,"project_contract_variations","status",staleVar)).status,"rejected");
+ const self=await draft(pm,"UAT-CR-SELF",false);await assess(pm,self);ok(await submit(pm,self),"submit self-request");
+ await denied(decide(pm,self,"accept"),"PM cannot approve own CR",/requester cannot/i);
+ const replacement=await draft(admin,"UAT-CR-REPLACE");await assess(admin,replacement,20);
+ const withdrawn=await variation(replacement);
+ ok(await admin.api.rpc("withdraw_cr_draft_variation",{p_change_request_id:replacement,p_reason:why}),"withdraw draft variation");
+ assert.equal((await one(admin.api,"project_contract_variations","status",withdrawn)).status,"rejected");
+ const replaced=await variation(replacement);assert.notEqual(replaced,withdrawn);
+ ok(await submit(admin,replacement),"submit replacement CR");ok(await decide(pm,replacement,"reject"),"reject replacement CR");
+ assert.equal((await one(admin.api,"project_contract_variations","status",replaced)).status,"rejected");
+ assert.equal(Number((await terms()).revised_contract_value),1150);
+ await denied(pm.api.rpc("close_project_change_request",{p_change_request_id:first,p_closure_evidence:why}),"premature closure");
+ ok(await pm.api.rpc("update_project_change_request_implementation",{p_change_request_id:first,p_implementation_owner_id:pm.id,p_implementation_due_date:"2027-02-10",p_implementation_status:"in_progress",p_reason:why}),"start CR implementation");
+ ok(await pm.api.rpc("update_project_change_request_implementation",{p_change_request_id:first,p_implementation_owner_id:pm.id,p_implementation_due_date:"2027-02-10",p_implementation_status:"completed",p_reason:why}),"complete CR implementation");
+ ok(await pm.api.rpc("verify_project_change_request",{p_change_request_id:first,p_verification_evidence:why}),"verify CR");
+ ok(await pm.api.rpc("close_project_change_request",{p_change_request_id:first,p_closure_evidence:why}),"close verified CR");
+ assert.equal((await one(admin.api,"project_change_requests","status",first)).status,"closed");
+ console.log("UAT_CR_IMPACT_APPLICATION_STALE_BASELINE_AND_CLOSURE_PASSED");
+
+ // U08: independent rebaseline; preserve original and prior revised dates.
+ const rebase=ok(await pm.api.rpc("request_milestone_rebaseline",{p_milestone_id:milestone.id,p_proposed_start_date:null,p_proposed_due_date:"2027-02-15",p_reason:why}),"request standalone rebaseline");
+ const rebaseDecision=actor=>actor.api.rpc("decide_milestone_rebaseline",{p_request_id:rebase.request_id,p_decision:"approve",p_decision_reason:why});
+ await denied(rebaseDecision(pm),"rebaseline self-approval denied",/requester cannot/i);
+ ok(await rebaseDecision(admin),"independent rebaseline approval");
+ const afterRebase=await one(admin.api,"project_milestones","baseline_due_date,approved_revised_due_date",milestone.id);
+ assert.equal(afterRebase.baseline_due_date,"2027-01-31");assert.equal(afterRebase.approved_revised_due_date,"2027-02-15");
+ const history=ok(await admin.api.from("project_milestone_baseline_history").select("previous_due_date,new_due_date").eq("rebaseline_request_id",rebase.request_id).single(),"baseline history");
+ assert.equal(history.previous_due_date,"2027-02-10");assert.equal(history.new_due_date,"2027-02-15");
+ await denied(pm.api.from("project_milestones").update({baseline_due_date:"2027-03-01"}).eq("id",milestone.id).select("id"),"original baseline immutable");
+ // U09: return and resubmit; review does not replace formal PM acceptance.
+ const deliverable=ok(await pm.api.from("contract_deliverables").insert({project_id:project,contract_id:contract.id,deliverable_code:"UAT-D1",name:"Disposable deliverable",owner_user_id:pm.id}).select("id").single(),"register deliverable");
+ const send=async()=>ok(await pm.api.rpc("submit_contract_deliverable",{p_deliverable_id:deliverable.id,p_document_id:null,p_document_version_id:null,p_submission_notes:why}),"submit deliverable version").submission_id;
+ const review=(submission,p_outcome)=>pm.api.rpc("review_contract_deliverable_submission",{p_submission_id:submission,p_outcome,p_comments:why,p_rejection_reason:null});
+ const accept=actor=>actor.api.rpc("accept_contract_deliverable",{p_deliverable_id:deliverable.id});
+ const s1=await send();await denied(accept(pm),"acceptance before review denied");
+ ok(await review(s1,"changes_required"),"return deliverable");const s2=await send();assert.notEqual(s1,s2);
+ ok(await review(s2,"accepted"),"review revised deliverable");
+ assert.equal((await one(pm.api,"contract_deliverables","acceptance_status",deliverable.id)).acceptance_status,"unaccepted");
+ await denied(accept(outsider),"outsider cannot formally accept");
+ ok(await accept(pm),"formal PM acceptance");
+ const delivered=await one(pm.api,"contract_deliverables","acceptance_status,accepted_by,accepted_at",deliverable.id);
+ assert.equal(delivered.acceptance_status,"accepted");assert.equal(delivered.accepted_by,pm.id);assert.ok(delivered.accepted_at);
+ const versions=ok(await pm.api.from("contract_deliverable_submissions").select("submission_no").eq("deliverable_id",deliverable.id).order("submission_no"),"deliverable version history");
+ assert.deepEqual(versions.map(v=>v.submission_no),[1,2]);
+ console.log("UAT_DELIVERY_REBASELINE_AND_FORMAL_ACCEPTANCE_PASSED");
+
+ // U19/U20: workflow authorization, review/return and immutable decisions.
+ const weekly=ok(await pm.api.from("project_weekly_updates").insert({project_id:project,week_start:"2027-01-04",week_end:"2027-01-10",achievements:"Disposable weekly update"}).select("id").single(),"create weekly draft");
+ async function transition(actor,module,table,id,p_status,outcome=null){
+   const before=await one(actor.api,table,"updated_at",id);
+   return actor.api.rpc("transition_governance_record",{p_module:module,p_id:id,p_expected_updated_at:before.updated_at,p_status,p_reason:why,p_decision_text:outcome});
+ }
+ const weeklyAction=(actor,status)=>transition(actor,"weekly_update","project_weekly_updates",weekly.id,status);
+ ok(await weeklyAction(pm,"submitted"),"PM submits weekly update");
+ await denied(weeklyAction(pm,"reviewed"),"PM cannot review own update");
+ await denied(pm.api.from("project_weekly_updates").update({achievements:"Tampered submitted content"}).eq("id",weekly.id).select("id"),"submitted content locked");
+ ok(await weeklyAction(admin,"returned"),"admin returns weekly update");
+ ok(await pm.api.from("project_weekly_updates").update({achievements:"Revised weekly update"}).eq("id",weekly.id).select("id").single(),"revise returned content");
+ ok(await weeklyAction(pm,"submitted"),"resubmit weekly update");ok(await weeklyAction(admin,"reviewed"),"independent review");
+ const weeklyFinal=await one(admin.api,"project_weekly_updates","status,submitted_by,reviewed_by,achievements",weekly.id);
+ assert.equal(weeklyFinal.status,"reviewed");assert.equal(weeklyFinal.submitted_by,pm.id);assert.equal(weeklyFinal.reviewed_by,admin.id);assert.equal(weeklyFinal.achievements,"Revised weekly update");
+ const decision=ok(await pm.api.from("project_management_decisions").insert({project_id:project,decision_reference:"UAT-DEC1",title:"Disposable decision",owner_user_id:pm.id}).select("id").single(),"register management decision");
+ const decisionAction=(actor,status,outcome=null)=>transition(actor,"management_decision","project_management_decisions",decision.id,status,outcome);
+ ok(await decisionAction(pm,"in_review"),"request independent decision");
+ await denied(decisionAction(pm,"decided","Unauthorized outcome"),"requester cannot decide");
+ ok(await decisionAction(admin,"decided","Approved synthetic decision"),"record independent decision");
+ await denied(admin.api.from("project_management_decisions").update({decision_text:"Tampered outcome"}).eq("id",decision.id).select("id"),"recorded outcome immutable");
+ ok(await decisionAction(pm,"closed"),"close decided item");
+ const finalDecision=await one(admin.api,"project_management_decisions","status,decision_text,decided_by",decision.id);
+ assert.equal(finalDecision.status,"closed");assert.equal(finalDecision.decision_text,"Approved synthetic decision");assert.equal(finalDecision.decided_by,admin.id);
+ console.log("UAT_WEEKLY_REPORTING_AND_MANAGEMENT_DECISIONS_PASSED");
+}
