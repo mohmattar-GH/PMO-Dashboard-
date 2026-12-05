@@ -42,8 +42,8 @@ jobs:
           if-no-files-found: error
 
   database:
-    name: Clean database replay and snapshot regression
-    runs-on: ubuntu-latest
+    name: Clean database replay, snapshot and browser regression
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
