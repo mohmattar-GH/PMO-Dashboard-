@@ -48,7 +48,7 @@ async function nav(page,name){
  await page.getByRole("heading",{name,exact:true,level:1}).waitFor();
 }
 try{
- const context=await browser.newContext({acceptDownloads:true});
+ const context=await browser.newContext({acceptDownloads:true,timezoneId:"UTC"});
  const page=await context.newPage();
  const errors=[];page.on("pageerror",e=>errors.push(e.message));
  await signIn(page,admin);
@@ -93,6 +93,79 @@ try{
  }else console.log("UAT_PRESENTATION_FULLSCREEN_FALLBACK_CONFIRMED");
  console.log("UAT_HISTORICAL_PRESENTATION_AND_EXPORT_PASSED");
  await page.getByRole("button",{name:"Exit presentation",exact:true}).click();
+
+ // U24: exercise real browser -> local Edge Function -> database workflow.
+ // The prior SQL fixture superseded its config; publish a new synthetic one
+ // using the established service-only governance RPC in this disposable stack.
+ const snapshotReason="Disposable snapshot browser acceptance";
+ const cfg=(p_action,p_payload)=>svc.rpc("manage_reporting_configuration",{p_actor_user_id:admin.id,p_action,p_payload,p_reason:snapshotReason});
+ const draftConfig=ok(await cfg("create_draft",{scope_type:"global",configuration_code:"BROWSER-SNAPSHOT",name:"Browser snapshot regression",effective_from:new Date(Date.now()-86400000).toISOString()}),"snapshot configuration draft");
+ const cfgId=draftConfig.version.id;
+ ok(await cfg("save_draft_rules",{configuration_version_id:cfgId,dimensions:[{dimension_code:"delivery",name:"Delivery",weight:1}],kpis:[{dimension_code:"delivery",kpi_code:"milestone_count",name:"Milestone count",calculation_method:"count",formula_template:"count_v1",parameters:{source:"milestones"},weight:1}]}),"snapshot configuration rules");
+ for(const action of ["submit","approve","publish"])ok(await cfg(action,{configuration_version_id:cfgId}),"snapshot configuration "+action);
+ ok(await pm.api.from("project_milestones").insert({project_id:project,milestone_code:"SNAPSHOT-BEFORE",name:"Before closure"}).select("id").single(),"preclosure milestone");
+ const now=new Date(),day=now.toISOString().slice(0,10),startDay=new Date(now.getTime()-6*86400000).toISOString().slice(0,10),cutoff=new Date(now.getTime()-60000).toISOString().slice(0,16);
+ const cycleCode="BROWSER-SNAPSHOT-UAT";
+ const payloadCycle={cycle_code:cycleCode,period_start:startDay,period_end:day,as_of_date:day,cutoff_at:cutoff+":00Z",timezone:"UTC",reason:snapshotReason};
+ const endpoint=url+"/functions/v1/weekly-reporting-snapshots";
+ const anonymousResponse=await fetch(endpoint,{method:"POST",headers:{apikey:key,"Content-Type":"application/json"},body:JSON.stringify({action:"create_cycle",...payloadCycle})});
+ assert.equal(anonymousResponse.status,401,"anonymous edge action denied");
+ const rejected=await outsider.api.functions.invoke("weekly-reporting-snapshots",{body:{action:"create_cycle",...payloadCycle}});
+ assert.ok(rejected.error,"outsider edge action denied");assert.equal(rejected.error.context?.status,403,"outsider authorization response");
+ const panel=page.locator("section").filter({has:page.getByRole("heading",{name:"Weekly reporting cycles",exact:true})});
+ await panel.getByRole("button",{name:"Create cycle",exact:true}).click();
+ const form=panel.locator("form").filter({has:page.locator('input[name="code"]')});
+ for(const [name,value] of Object.entries({code:cycleCode,start:startDay,end:day,asof:day,cutoff,timezone:"UTC"}))await form.locator('input[name="'+name+'"]').fill(value);
+ await form.locator('textarea[name="reason"]').fill(snapshotReason);
+ const createResponse=page.waitForResponse(r=>r.url()===endpoint&&r.request().method()==="POST");
+ await form.getByRole("button",{name:"Create reporting cycle",exact:true}).click();
+ const createdResponse=await createResponse;assert.ok(createdResponse.ok(),"create cycle Edge HTTP "+createdResponse.status());
+ await panel.getByText("Reporting cycle created.",{exact:true}).waitFor({timeout:30000});
+ const createdCycle=ok(await admin.api.from("reporting_cycles").select("id,status").eq("cycle_code",cycleCode).single(),"created reporting cycle");
+ assert.equal(createdCycle.status,"open");
+ const cycleSelect=panel.locator("label").filter({hasText:/^Reporting cycle/}).locator("select");
+ await cycleSelect.selectOption(createdCycle.id);
+ async function snapshotAction(label,action){
+   const button=panel.getByRole("button",{name:label,exact:true});await button.waitFor();
+   await panel.locator("label").filter({hasText:/^Reason$/}).locator("textarea").fill(snapshotReason);
+   await panel.getByRole("checkbox",{name:"I confirm the selected reporting action."}).check();
+   const response=page.waitForResponse(r=>r.url()===endpoint&&r.request().method()==="POST");
+   await button.click();
+   const received=await response;assert.ok(received.ok(),action+" Edge HTTP "+received.status()+" "+(received.ok()?"":await received.text()));
+   await panel.getByText(action.replaceAll("_"," ")+" completed.",{exact:true}).waitFor({timeout:30000});
+ }
+ await snapshotAction("Close selected cycle","close_cycle");
+ const closed=ok(await admin.api.from("reporting_cycles").select("status,closed_at").eq("id",createdCycle.id).single(),"closed cycle");
+ assert.equal(closed.status,"closed");assert.ok(closed.closed_at);
+ ok(await pm.api.from("project_milestones").insert({project_id:project,milestone_code:"SNAPSHOT-AFTER",name:"After closure"}).select("id").single(),"postclosure milestone");
+ ok(await cfg("supersede",{configuration_version_id:cfgId}),"supersede captured configuration after closure");
+ await snapshotAction("Build selected cycle snapshot","build_snapshot");
+ const built=ok(await admin.api.from("portfolio_snapshot_index").select("id,snapshot_status,source_watermark").eq("reporting_cycle_id",createdCycle.id).single(),"built snapshot");
+ assert.equal(built.snapshot_status,"building");assert.equal(built.source_watermark,closed.closed_at);
+ const captured=ok(await admin.api.from("snapshot_config_links").select("configuration_version_id").eq("portfolio_snapshot_id",built.id),"captured lineage");
+ assert.ok(captured.some(l=>l.configuration_version_id===cfgId),"superseded configuration retained");
+ const projectSnapshot=ok(await admin.api.from("project_snapshot_index").select("id").eq("portfolio_snapshot_id",built.id).eq("project_id",project).single(),"captured project");
+ const metric=ok(await admin.api.from("snapshot_metric_values").select("numeric_value,configuration_version_id").eq("project_snapshot_id",projectSnapshot.id).eq("kpi_code","milestone_count").single(),"captured milestone KPI");
+ assert.equal(Number(metric.numeric_value),1,"postclosure milestone excluded");assert.equal(metric.configuration_version_id,cfgId);
+ await snapshotAction("Finalize selected snapshot","finalize_snapshot");
+ const finalized=ok(await admin.api.from("portfolio_snapshot_index").select("snapshot_status").eq("id",built.id).single(),"finalized snapshot");
+ assert.equal(finalized.snapshot_status,"finalized");
+ assert.equal(ok(await admin.api.from("reporting_cycles").select("status").eq("id",createdCycle.id).single(),"snapshotted cycle").status,"snapshotted");
+ const fixtureRow=panel.getByRole("row").filter({hasText:"Browser fixture project"});
+ await fixtureRow.getByRole("button",{name:"KPI results",exact:true}).click();
+ await panel.getByRole("heading",{name:"Stored KPI results",exact:true}).waitFor();
+ await panel.getByText("milestone_count",{exact:true}).waitFor();
+ assert.match(await panel.getByText("milestone_count",{exact:true}).locator("..").innerText(),/milestone_count.*1/);
+ assert.ok((await svc.from("snapshot_metric_values").update({numeric_value:99}).eq("project_snapshot_id",projectSnapshot.id).eq("kpi_code","milestone_count").select("id")).error,"finalized metric immutable even via service fixture");
+ const duplicate=await admin.api.functions.invoke("weekly-reporting-snapshots",{body:{action:"build_snapshot",reporting_cycle_id:createdCycle.id,reason:snapshotReason}});
+ assert.ok(duplicate.error,"duplicate build denied");
+ assert.equal(ok(await outsider.api.from("portfolio_snapshot_index").select("id").eq("id",built.id),"outsider snapshot scope").length,0);
+ const csvEvent=page.waitForEvent("download",{timeout:30000});await panel.getByRole("button",{name:"Export snapshot CSV",exact:true}).click();const csv=await readFile(await (await csvEvent).path(),"utf8");
+ assert.ok(csv.includes(built.id)&&csv.includes(createdCycle.id)&&csv.includes(project),"snapshot CSV contains historical identity");
+ await panel.getByRole("button",{name:"Presentation view",exact:true}).click();await panel.getByRole("heading",{name:"Executive reporting presentation",exact:true}).waitFor();
+ await panel.getByRole("button",{name:"Exit presentation",exact:true}).click();
+ console.log("UAT_SNAPSHOT_BROWSER_EDGE_CLOSURE_LINEAGE_FINALIZATION_PASSED");
+
  await nav(page,"Projects Register");
  await page.getByRole("button",{name:"Browser fixture project",exact:true}).click();
 
