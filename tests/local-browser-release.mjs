@@ -162,8 +162,13 @@ try{
  assert.equal(ok(await outsider.api.from("portfolio_snapshot_index").select("id").eq("id",built.id),"outsider snapshot scope").length,0);
  const csvEvent=page.waitForEvent("download",{timeout:30000});await panel.getByRole("button",{name:"Export snapshot CSV",exact:true}).click();const csv=await readFile(await (await csvEvent).path(),"utf8");
  assert.ok(csv.includes(built.id)&&csv.includes(createdCycle.id)&&csv.includes(project),"snapshot CSV contains historical identity");
- await panel.getByRole("button",{name:"Presentation view",exact:true}).click();await panel.getByRole("heading",{name:"Executive reporting presentation",exact:true}).waitFor();
- await panel.getByRole("button",{name:"Exit presentation",exact:true}).click();
+ await panel.getByRole("button",{name:"Presentation view",exact:true}).click();
+ // Presentation mode removes the Weekly reporting cycles heading; scope by the new heading.
+ const presentationPanel=page.locator("section").filter({has:page.getByRole("heading",{name:"Executive reporting presentation",exact:true})});
+ await presentationPanel.getByRole("heading",{name:"Executive reporting presentation",exact:true}).waitFor();
+ await presentationPanel.getByText(cycleCode,{exact:true}).waitFor();
+ await presentationPanel.getByRole("button",{name:"Exit presentation",exact:true}).click();
+ await panel.getByRole("heading",{name:"Snapshot details",exact:true}).waitFor();
  console.log("UAT_SNAPSHOT_BROWSER_EDGE_CLOSURE_LINEAGE_FINALIZATION_PASSED");
 
  await nav(page,"Projects Register");
