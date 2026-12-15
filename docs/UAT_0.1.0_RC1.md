@@ -123,3 +123,8 @@ U24 real browser/Edge Function regression committed at `ee1eed4f96b88dc8f051e023
 ## U24 locator corrective action — 15 December 2026
 
 Run 49266797205 passed dependency audit, clean replay, security catalog, snapshot database regression, Auth/API and historical presentation/export before failing at the exact Reason label text locator in snapshotAction. Source review confirmed a labeled textarea. Test-only commit `177faa09c98062cc62e3568b266d4308bdbcf41e` replaces the text filter with an exact accessible textbox name. All workflow and authorization assertions remain intact. Corrective integrated CI must pass before U24 technical closure. No live database changes or deployment.
+
+
+## U24 presentation locator correction — 15 December 2026
+
+Corrective run 49490200505 progressed beyond the Reason field through cycle closure, build, finalization, KPI, access denial and CSV assertions, then timed out at the presentation heading. Source inspection confirms presentation mode hides the Weekly reporting cycles heading used to scope the original locator. Test-only commit `e9d3ba6907fb09a9d95c5b63cff7929041a7268e` scopes presentation assertions by its active heading, verifies cycle code and restores Snapshot details after exit. Integrated retest required; no application/database changes or deployment. Owner UAT remains unsigned.
