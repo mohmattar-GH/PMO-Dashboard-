@@ -127,7 +127,7 @@ try{
  await cycleSelect.selectOption(createdCycle.id);
  async function snapshotAction(label,action){
    const button=panel.getByRole("button",{name:label,exact:true});await button.waitFor();
-   await panel.locator("label").filter({hasText:/^Reason$/}).locator("textarea").fill(snapshotReason);
+   await panel.getByRole("textbox",{name:"Reason",exact:true}).fill(snapshotReason);
    await panel.getByRole("checkbox",{name:"I confirm the selected reporting action."}).check();
    const response=page.waitForResponse(r=>r.url()===endpoint&&r.request().method()==="POST");
    await button.click();
